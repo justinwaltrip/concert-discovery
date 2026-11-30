@@ -22,6 +22,7 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 - **No account automation.** Never automate against Marissa's or Justin's Tidal account. Manual export only. An artist tracker may be edited by hand.
 - **FOSS-first.** Prefer FOSS, actively maintained components. The data backbone stays FOSS (MusicBrainz); concert data comes primarily from venue/promoter calendars. Ticketmaster is optional and now company/partner-gated.
 - **Don't build on dead APIs.** Songkick, Bandsintown (403 keyless), SeatGeek (403 keyless), and setlist.fm for *upcoming* (API has only past setlists) are dead/unsuitable — verified 2026-11-29.
+- **Don't use JamBase.** Do not build on or suggest JamBase Data (closed, key-gated aggregator) as a provider.
 - **Secrets stay out of the repo.** API keys (`TICKETMASTER_API_KEY`, etc.) go in env vars / a gitignored file, never committed or logged.
 
 ## Architecture
