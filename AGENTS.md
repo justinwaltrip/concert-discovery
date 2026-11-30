@@ -30,6 +30,8 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 
 - Artist list: hand-curated, sectioned text file (`artists.txt`, gitignored; start from `artists.example.txt`) shared by Justin + Marissa. Personal fixtures live in gitignored `fixtures/events.local.json`, merged over the tracked demo data.
 - Optional: Sone's MCP `get_favorite_artists` (Justin's Tidal, Linux box) only to populate the list.
+  `concert_discovery/sone.py` is the stdlib client; `--sone-print` / `--sync-sone` use it, and
+  `--sync-sone` rewrites only the marked managed block in `artists.txt`.
 - Tests use `unittest`; the offline `fixture` provider keeps `--demo` runnable with no key.
 
 ## Before writing code

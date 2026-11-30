@@ -8,12 +8,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import __version__
-from .artists import load_artists, unique_names
+from .artists import load_artists, unique_names, upsert_block
 from .config import load_config
 from .filter import select_events
 from .musicbrainz import MusicBrainzResolver
 from .providers import build_provider
 from .render import render_ics, render_markdown
+from .sone import SoneClient, SoneError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,6 +36,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="resolve names via MusicBrainz (default: on for live, off for demo)",
     )
     p.add_argument("--strict-location", action="store_true", help="drop events with unknown coordinates")
+    p.add_argument(
+        "--sone-url",
+        help="Sone MCP URL, e.g. http://127.0.0.1:5577/<token>/mcp (default: $SONE_MCP_URL)",
+    )
+    p.add_argument("--sone-token", help="Sone MCP token if not embedded in the URL ($SONE_MCP_TOKEN)")
+    p.add_argument(
+        "--sone-print",
+        action="store_true",
+        help="print Tidal favorite artists from Sone and exit",
+    )
+    p.add_argument(
+        "--sync-sone",
+        action="store_true",
+        help="write Tidal favorites into a managed block in the artist list, then run",
+    )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -51,6 +67,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     artists_path = args.artists or cfg.artists_path
     out_dir = Path(args.out or cfg.out_dir)
+
+    if args.sone_print or args.sync_sone:
+        try:
+            favorites = SoneClient(args.sone_url, args.sone_token).favorite_artists()
+        except SoneError as exc:
+            print(f"Sone: {exc}", file=sys.stderr)
+            print(
+                "  Enable MCP in Sone settings, then pass --sone-url/--sone-token "
+                "or set SONE_MCP_URL/SONE_MCP_TOKEN.",
+                file=sys.stderr,
+            )
+            return 2
+        print(f"  Sone: {len(favorites)} favorite artist(s)", file=sys.stderr)
+        if args.sone_print:
+            for name in favorites:
+                print(name)
+            if not args.sync_sone:
+                return 0
+        if args.sync_sone:
+            path = Path(artists_path)
+            text = path.read_text(encoding="utf-8") if path.exists() else ""
+            path.write_text(upsert_block(text, favorites), encoding="utf-8")
+            print(f"  wrote {len(favorites)} artist(s) into {path}", file=sys.stderr)
 
     artists = load_artists(artists_path)
     names = unique_names(artists)
