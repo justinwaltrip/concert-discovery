@@ -6,6 +6,7 @@ import unittest
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
+from concert_discovery.http import HTTPError
 from concert_discovery.providers.feeds import FeedsProvider, parse_wp_title
 from concert_discovery.venues import Venue, parse_venues
 
@@ -215,6 +216,43 @@ class TestJsonLdSitemap(unittest.TestCase):
             if url == "https://venue.test/sitemap.xml":
                 return index
             if url == "https://venue.test/event-pages-sitemap.xml":
+                return SITEMAP
+            return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
+
+        provider = FeedsProvider([SPIRIT], TZ, fetch_text=fake_text, now=START, workers=1)
+        self.assertEqual(len(provider.upcoming("Big Thief", START, END)), 1)
+
+    def test_dead_event_page_does_not_drop_the_venue(self) -> None:
+        sitemap = SITEMAP.replace(
+            "</urlset>",
+            "  <url><loc>https://venue.test/events/gone</loc>"
+            "<lastmod>2026-11-20</lastmod></url>\n</urlset>",
+        )
+
+        def fake_text(url):
+            if url.endswith("sitemap.xml"):
+                return sitemap
+            if url.endswith("/gone"):
+                raise HTTPError(404, url)
+            return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
+
+        provider = FeedsProvider([SPIRIT], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+
+    def test_dead_child_sitemap_does_not_drop_the_venue(self) -> None:
+        index = """<?xml version="1.0"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>https://venue.test/events-2025-sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://venue.test/events-2026-sitemap.xml</loc></sitemap>
+</sitemapindex>"""
+
+        def fake_text(url):
+            if url == "https://venue.test/sitemap.xml":
+                return index
+            if url == "https://venue.test/events-2025-sitemap.xml":
+                raise HTTPError(404, url)
+            if url == "https://venue.test/events-2026-sitemap.xml":
                 return SITEMAP
             return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
 

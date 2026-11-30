@@ -169,12 +169,21 @@ class _Context:
         shows: list[Show] = []
         if len(pages) == 1 or self.workers <= 1:
             for url in pages:
-                shows.extend(self.shows_from_page(url, venue))
+                shows.extend(self._safe_page(url, venue))
             return shows
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
-            for found in pool.map(lambda url: self.shows_from_page(url, venue), pages):
+            for found in pool.map(lambda url: self._safe_page(url, venue), pages):
                 shows.extend(found)
         return shows
+
+    def _safe_page(self, url: str, venue: Venue) -> list[Show]:
+        # A retired show can linger in a sitemap and 404; skip it rather than
+        # dropping every other show at the venue.
+        try:
+            return self.shows_from_page(url, venue)
+        except HTTPError as exc:
+            print(f"  feeds: {venue.name}: skipping {url} ({exc})", file=sys.stderr)
+            return []
 
     def shows_from_page(self, url: str, venue: Venue) -> list[Show]:
         nodes = self.cache.get(url)
@@ -403,8 +412,12 @@ def _sitemap_entries(url: str, ctx: _Context, depth: int = 0) -> list[tuple[str,
         entries: list[tuple[str, str | None]] = []
         for node in root:
             loc = _child_text(node, "loc")
-            if loc and "event" in loc.casefold():
+            if not loc or "event" not in loc.casefold():
+                continue
+            try:
                 entries.extend(_sitemap_entries(loc, ctx, depth + 1))
+            except HTTPError as exc:
+                print(f"  feeds: skipping child sitemap {loc} ({exc})", file=sys.stderr)
         return entries
     entries = []
     for node in root:

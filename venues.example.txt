@@ -23,3 +23,7 @@ Mr. Smalls | mrsmalls | https://mrsmalls.com | 40.4809,-79.9723
 Newport Music Hall | promowest | https://promowestlive.com/api/events?venue=newport-music-hall | 39.9975,-83.0071
 A&R Music Bar | promowest | https://promowestlive.com/api/events?venue=a-and-r-music-bar | 39.9695,-83.0100
 The Basement | promowest | https://promowestlive.com/api/events?venue=the-basement | 39.9695,-83.0100
+
+# Buffalo (travel city). Use the apex host: `www.buffaloironworks.com`
+# returns 404 for its sitemap and does not redirect.
+Buffalo Iron Works | jsonld-sitemap | https://buffaloironworks.com/sitemap.xml | 42.8745,-78.8747
