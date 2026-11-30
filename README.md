@@ -56,7 +56,7 @@ name | adapter | url [| lat,lon]
 |---|---|---|
 | `wp-posts` | WordPress REST: `/wp-json/wp/v2/posts`, titles `Artist ∙ Date` | Crafthouse (71 posts, includes Raynes) |
 | `promowest` | JSON: `/api/events?venue=...`, `headline` + `date`/`time_show`/`tickets_url` | Stage AE, Newport Music Hall, A&R Music Bar, The Basement (AXS/Etix) |
-| `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD | Thunderbird Cafe & Music Hall (Etix) |
+| `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD; follows `/page/N/` | Thunderbird Cafe & Music Hall (Etix) — point at `/shows/`, not the 20-event homepage widget |
 | `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk | Spirit (date-prefixed URLs), Preserving Underground (Wix) |
 | `mrsmalls` | WordPress microdata on the per-room listing pages | Mr. Smalls Theatre/Funhouse/Cafe/Sanctuary (Ticketmaster-ticketed) |
 
@@ -68,6 +68,11 @@ sorting/windowing). JSON-LD pages are cached under `cache/feeds/` for a week,
 so Preserving's ~150 event pages are only fetched on the first run.
 Providers compose: `name = "feeds,ticketmaster"` in `config.toml` (or
 `--provider feeds,ticketmaster`); Ticketmaster is skipped if no key is set.
+
+`jsonld-listing` follows numbered `/page/N/` pagination and ignores `/page/N/`
+and `/feed/` as event URLs. Thunderbird is listed at `/shows/` (35 upcoming
+shows); its homepage only renders the next 20, which is why shows such as The
+Arcadian Wild (2027-03-09) were previously never fetched.
 
 Still open: Club Cafe (Squarespace text blocks, no structured event data) and
 Bottlerocket (Wix site with no event sitemap).

@@ -11,7 +11,8 @@ Supported site shapes (verified 2026-11-30):
 - ``promowest``     — PromoWest JSON API, ``headline`` + ``date``/``time_show``
   (Stage AE, Newport Music Hall, A&R Music Bar, The Basement).
 - ``jsonld-listing``— a listing page linking to event pages, each with
-  ``schema.org`` JSON-LD (Thunderbird Cafe & Music Hall).
+  ``schema.org`` JSON-LD. Follows ``/page/N/`` pagination (Thunderbird Cafe
+  & Music Hall; point it at ``/shows/``, not the 20-event homepage widget).
 - ``jsonld-sitemap``— an XML sitemap listing event pages with JSON-LD
   (Spirit, Preserving Underground). Pages are cached so repeat runs are cheap.
 - ``mrsmalls``     — WordPress microdata on the per-room listing pages
@@ -51,6 +52,8 @@ _LD_JSON = re.compile(
 )
 _HREF = re.compile(r'href=["\']([^"\']+)["\']', re.IGNORECASE)
 _EVENT_PATH = re.compile(r"/(?:events?|shows?|calendar)/[^/]+", re.IGNORECASE)
+_NON_EVENT_PATH = re.compile(r"/(?:page/\d+|feed)(?:/|$)", re.IGNORECASE)
+_PAGE_LINK = re.compile(r'href=["\']([^"\']*/page/\d+/?)(?:[?#][^"\']*)?["\']', re.IGNORECASE)
 _DATE_IN_PATH = re.compile(r"/(\d{4})/(\d{2})/(\d{2})/")
 _SITEMAP_RECENT_DAYS = 400
 _CACHE_TTL_SECONDS = 7 * 24 * 3600
@@ -326,7 +329,33 @@ def _parse_ms_date(value: str, tz: tzinfo) -> datetime | None:
 
 def _jsonld_listing(venue: Venue, ctx: _Context) -> list[Show]:
     text = ctx.get_text(venue.url)
-    return ctx.shows_for_pages(venue, _event_links(text, venue.url))
+    links = _event_links(text, venue.url)
+    # Some listings (Thunderbird) paginate ``/shows/page/N/``. Follow the
+    # numbered pages while they keep adding new event links.
+    for page_url in _pagination_links(text, venue.url)[:20]:
+        if len(links) >= ctx.max_pages:
+            break
+        try:
+            page_text = ctx.get_text(page_url)
+        except HTTPError:
+            break
+        new = [url for url in _event_links(page_text, page_url) if url not in links]
+        if not new:
+            break
+        links.extend(new)
+    return ctx.shows_for_pages(venue, links)
+
+
+def _pagination_links(text: str, base: str) -> list[str]:
+    netloc = urllib.parse.urlsplit(base).netloc
+    links: list[str] = []
+    for href in _PAGE_LINK.findall(text):
+        url = urllib.parse.urljoin(base, html.unescape(href))
+        parts = urllib.parse.urlsplit(url)
+        if parts.netloc != netloc or url.rstrip("/") == base.rstrip("/"):
+            continue
+        links.append(urllib.parse.urlunsplit(parts._replace(query="", fragment="")))
+    return list(dict.fromkeys(links))
 
 
 def _event_links(text: str, base: str) -> list[str]:
@@ -336,6 +365,8 @@ def _event_links(text: str, base: str) -> list[str]:
         url = urllib.parse.urljoin(base, html.unescape(href))
         parts = urllib.parse.urlsplit(url)
         if parts.netloc != netloc or not _EVENT_PATH.search(parts.path):
+            continue
+        if _NON_EVENT_PATH.search(parts.path):
             continue
         clean = urllib.parse.urlunsplit(parts._replace(query="", fragment=""))
         if clean.rstrip("/") == base.rstrip("/"):

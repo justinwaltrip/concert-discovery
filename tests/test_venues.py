@@ -240,6 +240,46 @@ class TestJsonLdListing(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].venue, "Thunderbird Cafe & Music Hall")
 
+    def test_follows_numbered_pagination(self) -> None:
+        calls = []
+        venue = Venue(
+            "Thunderbird Cafe & Music Hall",
+            "jsonld-listing",
+            "https://venue.test/shows/",
+            40.4694,
+            -79.9615,
+        )
+
+        def fake_text(url):
+            calls.append(url)
+            if url == "https://venue.test/shows/":
+                return (
+                    '<a href="/event/1/big-thief/">Big Thief</a>'
+                    '<a href="/shows/page/2/">Next</a>'
+                )
+            if url == "https://venue.test/shows/page/2/":
+                return (
+                    '<a href="/event/2/arcadian-wild/">The Arcadian Wild</a>'
+                    '<a href="/shows/page/3/">Next</a>'
+                )
+            if url == "https://venue.test/shows/page/3/":
+                return '<a href="/shows/feed/">Feed</a>'
+            if url == "https://venue.test/event/1/big-thief/":
+                return ld_page("Big Thief", "2027-02-16T20:00:00-0500", venue="Thunderbird")
+            if url == "https://venue.test/event/2/arcadian-wild/":
+                return ld_page(
+                    "The Arcadian Wild", "2027-03-09T20:00:00-0500", venue="Thunderbird"
+                )
+            return ""
+
+        provider = FeedsProvider([venue], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("The Arcadian Wild", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].start.day, 9)
+        # Pagination is followed, but /shows/feed/ is never treated as an event.
+        self.assertIn("https://venue.test/shows/page/2/", calls)
+        self.assertNotIn("https://venue.test/shows/feed/", calls)
+
 
 class TestCache(unittest.TestCase):
     def test_second_run_uses_cached_pages(self) -> None:

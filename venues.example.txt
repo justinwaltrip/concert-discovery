@@ -14,7 +14,7 @@
 # Pittsburgh
 Crafthouse Stage & Grill | wp-posts | https://www.crafthousepgh.com | 40.4271,-80.0564
 Stage AE | promowest | https://promowestlive.com/api/events?venue=stage-ae | 40.4461,-80.0123
-Thunderbird Cafe & Music Hall | jsonld-listing | https://thunderbirdmusichall.com/ | 40.4694,-79.9615
+Thunderbird Cafe & Music Hall | jsonld-listing | https://thunderbirdmusichall.com/shows/ | 40.4694,-79.9615
 Spirit | jsonld-sitemap | https://www.spiritpgh.com/sitemap.xml | 40.4788,-79.9564
 Preserving Underground | jsonld-sitemap | https://www.preservingconcerts.com/sitemap.xml | 40.5683,-79.7662
 Mr. Smalls | mrsmalls | https://mrsmalls.com | 40.4809,-79.9723
