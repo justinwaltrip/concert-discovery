@@ -1,0 +1,93 @@
+[
+  {
+    "artist": "Phoebe Bridgers",
+    "event_name": "Phoebe Bridgers",
+    "offset_days": 6,
+    "time": "20:00",
+    "venue": "Brooklyn Steel",
+    "city": "Brooklyn",
+    "region": "NY",
+    "country": "United States",
+    "lat": 40.7195,
+    "lon": -73.9474,
+    "url": "https://example.com/tickets/phoebe-bridgers"
+  },
+  {
+    "artist": "Phoebe Bridgers",
+    "event_name": "Phoebe Bridgers with special guests",
+    "offset_days": 34,
+    "time": "19:30",
+    "venue": "Music Hall of Williamsburg",
+    "city": "Brooklyn",
+    "region": "NY",
+    "country": "United States",
+    "lat": 40.7192,
+    "lon": -73.9623,
+    "url": "https://example.com/tickets/phoebe-mhow"
+  },
+  {
+    "artist": "Big Thief",
+    "event_name": "Big Thief",
+    "offset_days": 12,
+    "time": "20:30",
+    "venue": "Bowery Ballroom",
+    "city": "New York",
+    "region": "NY",
+    "country": "United States",
+    "lat": 40.7204,
+    "lon": -73.9936,
+    "url": "https://example.com/tickets/big-thief"
+  },
+  {
+    "artist": "Japanese Breakfast",
+    "event_name": "Japanese Breakfast",
+    "offset_days": 21,
+    "time": "19:00",
+    "venue": "Elsewhere",
+    "city": "Brooklyn",
+    "region": "NY",
+    "country": "United States",
+    "lat": 40.7107,
+    "lon": -73.9230,
+    "url": "https://example.com/tickets/japanese-breakfast"
+  },
+  {
+    "artist": "The National",
+    "event_name": "The National",
+    "offset_days": 48,
+    "time": "20:00",
+    "venue": "Madison Square Garden",
+    "city": "New York",
+    "region": "NY",
+    "country": "United States",
+    "lat": 40.7505,
+    "lon": -73.9934,
+    "url": "https://example.com/tickets/the-national"
+  },
+  {
+    "artist": "Taylor Swift",
+    "event_name": "Taylor Swift: The Eras Tour",
+    "offset_days": 60,
+    "time": "19:00",
+    "venue": "Gillette Stadium",
+    "city": "Foxborough",
+    "region": "MA",
+    "country": "United States",
+    "lat": 42.0909,
+    "lon": -71.2643,
+    "url": "https://example.com/tickets/taylor-swift"
+  },
+  {
+    "artist": "Radiohead",
+    "event_name": "Radiohead",
+    "offset_days": 90,
+    "time": "20:00",
+    "venue": "Secret Warehouse",
+    "city": null,
+    "region": null,
+    "country": "United States",
+    "lat": null,
+    "lon": null,
+    "url": "https://example.com/tickets/radiohead"
+  }
+]

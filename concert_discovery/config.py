@@ -1,0 +1,94 @@
+"""Configuration loading (stdlib tomllib + environment overrides)."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
+
+from .geo import Point
+
+DEFAULT_CONFIG_PATH = "config.toml"
+
+
+@dataclass(slots=True)
+class Home:
+    lat: float
+    lon: float
+    label: str = "home"
+    timezone: str = "UTC"
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+    @property
+    def point(self) -> Point:
+        return Point(self.lat, self.lon)
+
+
+@dataclass(slots=True)
+class Search:
+    radius_km: float = 100.0
+    window_days: int = 120
+
+
+@dataclass(slots=True)
+class Config:
+    home: Home
+    search: Search = field(default_factory=Search)
+    provider: str = "ticketmaster"
+    artists_path: str = "artists.txt"
+    out_dir: str = "out"
+    cache_dir: str = "cache"
+    fixtures_path: str = "fixtures/events.json"
+    user_agent: str = "concert-discovery-poc/0.1 (https://github.com/)"
+
+
+def load_config(
+    path: str = DEFAULT_CONFIG_PATH,
+    *,
+    radius_km: float | None = None,
+    window_days: int | None = None,
+    provider: str | None = None,
+) -> Config:
+    with open(path, "rb") as fh:
+        data = tomllib.load(fh)
+
+    h = data.get("home", {})
+    if "lat" not in h or "lon" not in h:
+        raise ValueError(f"{path}: [home] needs lat and lon")
+    home = Home(
+        lat=float(h["lat"]),
+        lon=float(h["lon"]),
+        label=h.get("label", "home"),
+        timezone=h.get("timezone", "UTC"),
+    )
+
+    s = data.get("search", {})
+    search = Search(
+        radius_km=float(s.get("radius_km", 100)),
+        window_days=int(s.get("window_days", 120)),
+    )
+    if radius_km is not None:
+        search.radius_km = radius_km
+    if window_days is not None:
+        search.window_days = window_days
+
+    files = data.get("files", {})
+    cfg = Config(
+        home=home,
+        search=search,
+        provider=provider or data.get("provider", {}).get("name", "ticketmaster"),
+        artists_path=files.get("artists", "artists.txt"),
+        out_dir=files.get("out_dir", "out"),
+        cache_dir=files.get("cache_dir", "cache"),
+        fixtures_path=files.get("fixtures", "fixtures/events.json"),
+        user_agent=data.get("http", {}).get("user_agent", Config.user_agent),
+    )
+    return cfg
+
+
+def ticketmaster_key() -> str | None:
+    return os.environ.get("TICKETMASTER_API_KEY") or os.environ.get("TM_API_KEY")

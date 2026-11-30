@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+
+from concert_discovery.__main__ import main
+from concert_discovery.config import Home
+from concert_discovery.models import Event
+from concert_discovery.render import render_ics, render_markdown
+
+
+def make_cfg():
+    from concert_discovery.config import Config, Search
+
+    return Config(
+        home=Home(lat=40.7128, lon=-74.0060, label="NYC", timezone="America/New_York"),
+        search=Search(radius_km=100, window_days=120),
+    )
+
+
+NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+class TestRender(unittest.TestCase):
+    def test_markdown_and_ics(self) -> None:
+        cfg = make_cfg()
+        events = [
+            Event(
+                artist="Big Thief",
+                event_name="Big Thief",
+                start=NOW,
+                venue="Bowery Ballroom",
+                city="New York",
+                region="NY",
+                latitude=40.7204,
+                longitude=-73.9936,
+                url="https://example.com/x",
+                source="fixture",
+            )
+        ]
+        md = render_markdown(events, cfg, now=NOW, provider="fixture")
+        self.assertIn("# Concerts near NYC", md)
+        self.assertIn("Big Thief", md)
+        self.assertIn("km", md)
+
+        ics = render_ics(events, cfg, now=NOW)
+        self.assertIn("BEGIN:VCALENDAR", ics)
+        self.assertIn("SUMMARY:Big Thief", ics)
+        self.assertIn("DTSTART:", ics)
+
+    def test_empty_markdown(self) -> None:
+        md = render_markdown([], make_cfg(), now=NOW, provider="fixture")
+        self.assertIn("No upcoming shows", md)
+
+
+class TestEndToEnd(unittest.TestCase):
+    def test_demo_run_writes_outputs(self) -> None:
+        repo = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "fixtures").mkdir()
+            (tmp_path / "fixtures" / "events.json").write_text(
+                (repo / "fixtures" / "events.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (tmp_path / "artists.txt").write_text(
+                "[justin]\nPhoebe Bridgers\nBig Thief\n", encoding="utf-8"
+            )
+            (tmp_path / "config.toml").write_text(
+                """
+[home]
+lat = 40.7128
+lon = -74.0060
+label = "NYC"
+timezone = "America/New_York"
+
+[search]
+radius_km = 100
+window_days = 120
+
+[files]
+artists = "artists.txt"
+out_dir = "out"
+cache_dir = "cache"
+fixtures = "fixtures/events.json"
+""",
+                encoding="utf-8",
+            )
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                code = main(["--demo"])
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(code, 0)
+            out = tmp_path / "out"
+            md_files = list(out.glob("digest-*.md"))
+            self.assertEqual(len(md_files), 1)
+            text = md_files[0].read_text(encoding="utf-8")
+            self.assertIn("Phoebe Bridgers", text)
+            self.assertIn("Big Thief", text)
+            # Taylor Swift is ~306 km away, so the demo must exclude her.
+            self.assertNotIn("Taylor Swift", text)
+            self.assertTrue((out / "concerts.ics").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

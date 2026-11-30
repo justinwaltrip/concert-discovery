@@ -8,7 +8,25 @@ Research notes: finding a FOSS way to get "concerts near me for artists me + Mar
 
 ## TL;DR
 
-No off-the-shelf FOSS app does this. It's a ~glue-code build over two closed data providers (artist list + concerts), with an optional FOSS Tidal bridge to make the artist list easy to maintain. Everything below is current as of today.
+No off-the-shelf FOSS app does this. It's a ~glue-code build: a hand-curated artist list, a FOSS MusicBrainz backbone, and one closed concert source (Ticketmaster), with an optional FOSS Tidal bridge to make the artist list easy to maintain. Everything below is current as of today.
+
+## POC (built 2026-11-29)
+
+Stdlib-only Python (no third-party deps). Pipeline:
+
+`artists.txt → MusicBrainz (name → MBID, cached) → Ticketmaster (upcoming events) → radius + window filter → Markdown digest + .ics`
+
+```sh
+make test                              # unit tests
+make demo                              # offline fixtures, no API key
+TICKETMASTER_API_KEY=... make run      # live
+```
+
+Outputs land in `out/`: `digest-YYYY-MM-DD.md` and `concerts.ics`.
+
+Layout: `concert_discovery/` (package), `artists.txt` (hand-edited, sectioned per person), `config.toml` (home + radius + window), `fixtures/events.json` (demo data, dates relative to today), `tests/`.
+
+Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried). The demo home is a **placeholder (NYC)** — edit `[home]` in `config.toml`.
 
 ## What's dead / don't build on this
 
@@ -33,11 +51,14 @@ No off-the-shelf FOSS app does this. It's a ~glue-code build over two closed dat
 1. **Manual curated list** (recommended) — a text/YAML file of ~15–40 artists, dedup'd across me + Marissa. Zero fragile deps. Maintains itself as a file; add/remove by hand whenever, including Marissa's tastes.
 2. **Sone MCP `get_favorite_artists`** — auto, but only for *your* Tidal; you'd paste Marissa's favorites in manually anyway. Extra moving part, no benefit unless your library changes a lot.
 
-## Concert source (pick one — the actual "near me" data)
+## Concert source (verified 2026-11-29)
 
-- **setlist.fm API** — free key, non-commercial. Upcoming concerts per artist; key by **MusicBrainz MBID**. Most open option. Live evidence: `Selbi182/SetlistFmToSpotifyPlaylist` (50⭐, MIT, pushed 2026-11) runs against it. Working example: `fblamanna/TheConcertsTracker` (13⭐, but unmaintained, 2022).
-- **Bandsintown artist-events API** — upcoming events per artist (search artist → events). Better venue/coverage, but partner-only gate + artist-by-artist calls. Verify before committing.
-- **MusicBrainz** — fully FOSS (MetaBrainz), name → MBID. Use as the join-key resolver into setlist.fm regardless of which concert source you pick.
+- **setlist.fm API** — **cannot provide upcoming concerts.** Its API exposes only past setlists (`/artist/{mbid}/setlists`), artists, cities, and songs; there is no events/upcoming endpoint. It also needs a key (401/403 keyless). Rule it out for discovery; keep as possible "what did they play last time" enrichment later.
+- **Ticketmaster Discovery API** — **chosen for the POC.** Free key, global, per-artist keyword search, venue lat/lon, ticket URLs. Closed + key-gated, but the only dependable "upcoming + city/coords" source verified today. Free for non-commercial use.
+- **Bandsintown** — `rest.bandsintown.com` returns **403** keyless (partner-only), confirmed today. Dead for us.
+- **SeatGeek** — 403 keyless (needs client_id). Dead for us.
+- **MusicBrainz** — keyless and working; use as the name → MBID resolver / canonicalizer.
+- Other keyless options checked and rejected: Gigora (deployment disabled, HTTP 402), Lineup Atlas / Things Toronto / Bushdrum (regional + venue/location-based, not artist-tracked).
 
 ## Proposed shape (if you build it)
 
@@ -46,12 +67,13 @@ No off-the-shelf FOSS app does this. It's a ~glue-code build over two closed dat
 - all FOSS data backbone (MusicBrainz); only setlist.fm/Bandsintown are closed + key-gated
 - Marissa's artists: a section in the same artist file — no account access needed
 
-## Open decisions (blockers to building)
+## Open decisions
 
-- [ ] Confirm a concert source returns "upcoming + city/lat-lon" today (test setlist.fm key first; fall back to Bandsintown)
-- [ ] Home location + radius that counts as "near"
-- [ ] Output: weekly note / calendar / push — which?
-- [ ] Keep a manual artist list, or wire Sone MCP in for the half that's yours?
+- [x] Concert source — Ticketmaster (setlist.fm ruled out: no upcoming endpoint; Bandsintown/SeatGeek 403)
+- [ ] Home location + radius — set `[home]` + `search.radius_km` in `config.toml` (currently a NYC placeholder)
+- [x] Output — Markdown digest + `.ics` (both implemented; Obsidian note / RSS still possible)
+- [x] Artist list — hand-curated `artists.txt` (Sone MCP remains an optional auto-fill for Justin's half)
+- [ ] Optional next: `launchd`/cron schedule, and consider `.ics` push vs. note-only
 
 ## Links
 

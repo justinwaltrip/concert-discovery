@@ -1,0 +1,114 @@
+"""CLI entry point: python -m concert_discovery"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from . import __version__
+from .artists import load_artists, unique_names
+from .config import load_config
+from .filter import select_events
+from .musicbrainz import MusicBrainzResolver
+from .providers import build_provider
+from .render import render_ics, render_markdown
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="concert-discovery",
+        description="Upcoming concerts near home for a hand-curated artist list.",
+    )
+    p.add_argument("--config", default="config.toml", help="config file (default: config.toml)")
+    p.add_argument("--artists", help="artist list file (overrides config)")
+    p.add_argument("--out", help="output directory (overrides config)")
+    p.add_argument("--provider", choices=["ticketmaster", "fixture"], help="concert source")
+    p.add_argument("--radius", type=float, metavar="KM", help="radius in km")
+    p.add_argument("--days", type=int, metavar="N", help="look-ahead window in days")
+    p.add_argument("--demo", action="store_true", help="offline fixtures, no API key needed")
+    p.add_argument(
+        "--mbids",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="resolve names via MusicBrainz (default: on for live, off for demo)",
+    )
+    p.add_argument("--strict-location", action="store_true", help="drop events with unknown coordinates")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    cfg = load_config(
+        args.config,
+        radius_km=args.radius,
+        window_days=args.days,
+        provider=args.provider,
+    )
+    artists_path = args.artists or cfg.artists_path
+    out_dir = Path(args.out or cfg.out_dir)
+
+    artists = load_artists(artists_path)
+    names = unique_names(artists)
+    if not names:
+        print(f"No artists found in {artists_path}", file=sys.stderr)
+        return 2
+
+    provider = build_provider(cfg, force_fixture=args.demo)
+    now = datetime.now(UTC)
+    end = now + timedelta(days=cfg.search.window_days)
+
+    resolve_mbids = args.mbids if args.mbids is not None else not args.demo
+    resolver = None
+    if resolve_mbids:
+        resolver = MusicBrainzResolver(
+            Path(cfg.cache_dir) / "musicbrainz.json",
+            user_agent=cfg.user_agent,
+        )
+
+    events = []
+    for name in names:
+        query_name = name
+        if resolver:
+            resolved = resolver.resolve(name)
+            if resolved:
+                query_name = resolved.canonical_name
+                print(f"  {name} -> MBID {resolved.mbid} ({resolved.canonical_name})", file=sys.stderr)
+            else:
+                print(f"  {name} -> no MBID match (querying by name)", file=sys.stderr)
+        found = provider.upcoming(query_name, now, end)
+        print(f"  {name}: {len(found)} raw result(s)", file=sys.stderr)
+        events.extend(found)
+
+    selected = select_events(
+        events,
+        cfg.home,
+        now=now,
+        radius_km=cfg.search.radius_km,
+        window_days=cfg.search.window_days,
+        strict_location=args.strict_location,
+    )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    digest_path = out_dir / f"digest-{now.astimezone(cfg.home.tz):%Y-%m-%d}.md"
+    ics_path = out_dir / "concerts.ics"
+    digest_path.write_text(
+        render_markdown(selected, cfg, now=now, provider=provider.name), encoding="utf-8"
+    )
+    ics_path.write_text(render_ics(selected, cfg, now=now), encoding="utf-8")
+
+    print(
+        f"\n{len(selected)} show(s) within {cfg.search.radius_km:g} km of {cfg.home.label} "
+        f"in the next {cfg.search.window_days} days.",
+        file=sys.stderr,
+    )
+    print(f"wrote {digest_path}", file=sys.stderr)
+    print(f"wrote {ics_path}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

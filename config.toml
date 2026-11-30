@@ -1,0 +1,24 @@
+# POC configuration. EDIT [home] before a real run.
+#
+# Home location is a placeholder (New York City). Set lat/lon to wherever you
+# are and adjust radius_km / window_days to taste.
+
+[home]
+lat = 40.7128
+lon = -74.0060
+label = "New York, NY (placeholder)"
+timezone = "America/New_York"
+
+[search]
+radius_km = 100
+window_days = 120
+
+[provider]
+# "ticketmaster" (live, needs TICKETMASTER_API_KEY) or "fixture" (offline demo)
+name = "ticketmaster"
+
+[files]
+artists = "artists.txt"
+out_dir = "out"
+cache_dir = "cache"
+fixtures = "fixtures/events.json"

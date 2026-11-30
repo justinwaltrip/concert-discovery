@@ -4,23 +4,34 @@ Guidance for agents working in this repo. Read `README.md` first — it holds th
 
 ## What this project is
 
-A "concerts near me for artists I + Marissa listen to" tool. Currently **research notes only** (`README.md`); no code, build system, or tests exist yet. Do not invent commands — add them here once a stack is chosen.
+A "concerts near me for artists I + Marissa listen to" tool. A stdlib-only Python POC exists under `concert_discovery/`; research notes and decisions live in `README.md`.
+
+## Commands
+
+```sh
+python3 -m unittest discover -s tests -v     # tests (make test)
+python3 -m concert_discovery --demo          # offline, fixtures (make demo)
+TICKETMASTER_API_KEY=... python3 -m concert_discovery   # live (make run)
+uvx ruff check .                             # lint
+```
+
+Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go to `out/` (gitignored).
 
 ## Hard constraints
 
 - **No account automation.** Never automate against Marissa's or Justin's Tidal account. Manual export only. An artist tracker may be edited by hand.
-- **FOSS-first.** Prefer FOSS, actively maintained components. The data backbone should stay FOSS (MusicBrainz); only setlist.fm/Bandsintown are closed + key-gated.
-- **Don't build on dead APIs.** Songkick (acquired by Suno, API/export gone) and Bandsintown free/partner tricks are unreliable — verify current access before depending on them. `tidalapi` is dead.
-- **Secrets stay out of the repo.** API keys (setlist.fm, etc.) go in env vars / a gitignored file, never committed or logged.
+- **FOSS-first.** Prefer FOSS, actively maintained components. The data backbone stays FOSS (MusicBrainz); the concert source (Ticketmaster) is closed + key-gated.
+- **Don't build on dead APIs.** Songkick, Bandsintown (403 keyless), SeatGeek (403 keyless), and setlist.fm for *upcoming* (API has only past setlists) are dead/unsuitable — verified 2026-11-29.
+- **Secrets stay out of the repo.** API keys (`TICKETMASTER_API_KEY`, etc.) go in env vars / a gitignored file, never committed or logged.
 
-## Intended architecture (from README)
+## Architecture
 
-`artist list (file) → MusicBrainz (name → MBID) → setlist.fm (upcoming events, date window) → filter by home location/radius → output`
+`artists.txt → MusicBrainz (name → MBID, cached) → Ticketmaster (upcoming events) → radius + window filter → Markdown digest + .ics`
 
-- Artist list: a hand-curated text/YAML file shared by Justin + Marissa (preferred) — not an API pull.
-- Optional: Sone's MCP `get_favorite_artists` (only for Justin's Tidal, Linux box) to populate the list.
-- Output: Obsidian note, `.ics`, or RSS/markdown digest; run via launchd/cron.
+- Artist list: hand-curated, sectioned text file (`artists.txt`) shared by Justin + Marissa.
+- Optional: Sone's MCP `get_favorite_artists` (Justin's Tidal, Linux box) only to populate the list.
+- Tests use `unittest`; the offline `fixture` provider keeps `--demo` runnable with no key.
 
 ## Before writing code
 
-Check the "Open decisions" in `README.md` (concert source confirmed, home location + radius, output format, manual vs Sone list) — confirm which are resolved before making structural choices.
+Check the "Open decisions" in `README.md` — home location/radius is still unset (placeholder in `config.toml`).
