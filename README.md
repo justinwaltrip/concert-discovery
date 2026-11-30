@@ -57,7 +57,7 @@ name | adapter | url [| lat,lon]
 | `wp-posts` | WordPress REST: `/wp-json/wp/v2/posts`, titles `Artist ∙ Date` | Crafthouse (71 posts, includes Raynes) |
 | `promowest` | JSON: `/api/events?venue=...`, `headline` + `date`/`time_show`/`tickets_url` | Stage AE, Newport Music Hall, A&R Music Bar, The Basement (AXS/Etix) |
 | `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD; follows `/page/N/` | Thunderbird Cafe & Music Hall (Etix) — point at `/shows/`, not the 20-event homepage widget |
-| `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk | Spirit (date-prefixed URLs), Preserving Underground (Wix) |
+| `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk (sitemap-index children are followed) | Spirit (date-prefixed URLs), Preserving Underground (Wix), Buffalo Iron Works |
 | `mrsmalls` | WordPress microdata on the per-room listing pages | Mr. Smalls Theatre/Funhouse/Cafe/Sanctuary (Ticketmaster-ticketed) |
 
 The built-in watchlist currently pulls 366 events across 9 rooms in
@@ -73,6 +73,11 @@ Providers compose: `name = "feeds,ticketmaster"` in `config.toml` (or
 and `/feed/` as event URLs. Thunderbird is listed at `/shows/` (35 upcoming
 shows); its homepage only renders the next 20, which is why shows such as The
 Arcadian Wild (2027-03-09) were previously never fetched.
+
+`jsonld-sitemap` needs the URL the site actually advertises (check
+`robots.txt`): Buffalo Iron Works lists `sitemap_index.xml`, while a guessed
+`sitemap.xml` 301s and the `www.` host 404s. A 404 on a single retired event
+page is skipped rather than dropping the whole venue.
 
 Still open: Club Cafe (Squarespace text blocks, no structured event data) and
 Bottlerocket (Wix site with no event sitemap).
