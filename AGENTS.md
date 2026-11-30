@@ -34,4 +34,4 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 
 ## Before writing code
 
-Check the "Open decisions" in `README.md` — home location/radius is still unset (placeholder in `config.toml`).
+Check the "Open decisions" in `README.md`. Real home location lives in gitignored `config.local.toml` (deep-merged over `config.toml`) — never commit a real location; keep the tracked `[home]` a placeholder.

@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         radius_km=args.radius,
         window_days=args.days,
         provider=args.provider,
+        include_local=not args.demo,
     )
     artists_path = args.artists or cfg.artists_path
     out_dir = Path(args.out or cfg.out_dir)

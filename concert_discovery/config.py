@@ -5,11 +5,14 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from .geo import Point
 
 DEFAULT_CONFIG_PATH = "config.toml"
+LOCAL_OVERRIDE_NAME = "config.local.toml"
 
 
 @dataclass(slots=True)
@@ -52,9 +55,13 @@ def load_config(
     radius_km: float | None = None,
     window_days: int | None = None,
     provider: str | None = None,
+    include_local: bool = True,
 ) -> Config:
-    with open(path, "rb") as fh:
-        data = tomllib.load(fh)
+    data = _read_toml(path)
+    if include_local:
+        local = Path(path).with_name(LOCAL_OVERRIDE_NAME)
+        if local.exists() and local.resolve() != Path(path).resolve():
+            data = _deep_merge(data, _read_toml(str(local)))
 
     h = data.get("home", {})
     if "lat" not in h or "lon" not in h:
@@ -92,3 +99,19 @@ def load_config(
 
 def ticketmaster_key() -> str | None:
     return os.environ.get("TICKETMASTER_API_KEY") or os.environ.get("TM_API_KEY")
+
+
+def _read_toml(path: str | Path) -> dict[str, Any]:
+    with open(path, "rb") as fh:
+        return tomllib.load(fh)
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively overlay override onto base; override wins on scalars."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged

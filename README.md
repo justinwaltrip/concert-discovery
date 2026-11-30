@@ -26,7 +26,7 @@ Outputs land in `out/`: `digest-YYYY-MM-DD.md` and `concerts.ics`.
 
 Layout: `concert_discovery/` (package), `artists.txt` (hand-edited, sectioned per person), `config.toml` (home + radius + window), `fixtures/events.json` (demo data, dates relative to today), `tests/`.
 
-Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried). The demo home is a **placeholder (NYC)** — edit `[home]` in `config.toml`.
+Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried). Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
 
 ## What's dead / don't build on this
 
@@ -70,7 +70,7 @@ Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrai
 ## Open decisions
 
 - [x] Concert source — Ticketmaster (setlist.fm ruled out: no upcoming endpoint; Bandsintown/SeatGeek 403)
-- [ ] Home location + radius — set `[home]` + `search.radius_km` in `config.toml` (currently a NYC placeholder)
+- [x] Home location + radius — set in gitignored `config.local.toml` (kept out of git); radius in `config.toml`/local
 - [x] Output — Markdown digest + `.ics` (both implemented; Obsidian note / RSS still possible)
 - [x] Artist list — hand-curated `artists.txt` (Sone MCP remains an optional auto-fill for Justin's half)
 - [ ] Optional next: `launchd`/cron schedule, and consider `.ics` push vs. note-only

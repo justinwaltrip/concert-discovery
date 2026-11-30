@@ -1,7 +1,16 @@
-# POC configuration. EDIT [home] before a real run.
+# POC configuration.
 #
-# Home location is a placeholder (New York City). Set lat/lon to wherever you
-# are and adjust radius_km / window_days to taste.
+# [home] here is a PUBLIC placeholder so this file can live in git. Put your
+# real location in `config.local.toml` (gitignored). It is deep-merged over
+# this file, so you usually only need a [home] section there, e.g.:
+#
+#   [home]
+#   lat = ...
+#   lon = ...
+#   label = "home"
+#   timezone = "America/New_York"
+#
+# `--demo` ignores config.local.toml so the offline fixtures always work.
 
 [home]
 lat = 40.7128
