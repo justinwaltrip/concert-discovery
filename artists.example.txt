@@ -1,4 +1,4 @@
-# Concert-discovery artist list.
+# Example artist list. Copy to `artists.txt` (gitignored) and edit.
 #
 # One artist per line. Blank lines and lines starting with '#' are ignored.
 # Group artists under [section] headings; sections are just for your reference

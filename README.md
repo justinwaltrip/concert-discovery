@@ -24,7 +24,7 @@ TICKETMASTER_API_KEY=... make run      # live
 
 Outputs land in `out/`: `digest-YYYY-MM-DD.md` and `concerts.ics`.
 
-Layout: `concert_discovery/` (package), `artists.txt` (hand-edited, sectioned per person), `config.toml` (home + radius + window), `fixtures/events.json` (demo data, dates relative to today), `tests/`.
+Layout: `concert_discovery/` (package), `artists.example.txt` (tracked template; copy to `artists.txt` — gitignored — and edit), `config.toml` (home + radius + window), `fixtures/events.json` (generic demo data, dates relative to today) plus optional gitignored `fixtures/events.local.json` for personal events (merged over the demo set), `tests/`.
 
 Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried). Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
 

@@ -31,7 +31,12 @@ class FixtureProvider:
     name = "fixture"
 
     def __init__(self, path: str | Path, tz: tzinfo, *, today: datetime | None = None) -> None:
-        self._raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        path = Path(path)
+        self._raw = json.loads(path.read_text(encoding="utf-8"))
+        # Optional gitignored sibling (e.g. events.local.json) for personal data.
+        local = path.with_name(f"{path.stem}.local{path.suffix}")
+        if local.exists():
+            self._raw += json.loads(local.read_text(encoding="utf-8"))
         self._tz = tz
         base = today or datetime.now(tz)
         self._today = base.date()
