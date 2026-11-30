@@ -17,6 +17,10 @@ Supported site shapes (verified 2026-11-30):
   (Spirit, Preserving Underground). Pages are cached so repeat runs are cheap.
 - ``mrsmalls``     — WordPress microdata on the per-room listing pages
   (Mr. Smalls Theatre / Funhouse / Cafe / Sanctuary).
+- ``tribe``        — The Events Calendar REST API, ``/wp-json/tribe/events/v1/events``
+  (Natalie's Grandview, Sportsmen's Tavern).
+- ``squarespace``  — Squarespace collection JSON, ``<collection>?format=json``
+  (No Class, Nietzsche's).
 """
 
 from __future__ import annotations
@@ -307,6 +311,53 @@ def _promowest(venue: Venue, ctx: _Context) -> list[Show]:
     return shows
 
 
+def _tribe(venue: Venue, ctx: _Context) -> list[Show]:
+    base, params = _split_url(venue.url)
+    params.setdefault("per_page", "100")
+    shows: list[Show] = []
+    for page in range(1, 21):
+        payload = ctx.get_json(base, {**params, "page": page})
+        items = payload.get("events") if isinstance(payload, dict) else payload
+        if not items:
+            break
+        for item in items:
+            title = html.unescape(str(item.get("title") or "")).strip()
+            start, time_known = _parse_tribe_start(item, ctx.tz)
+            if not title or start is None:
+                continue
+            shows.append(
+                Show(
+                    _clean_title(title, venue),
+                    start,
+                    venue,
+                    item.get("url"),
+                    time_known=time_known,
+                )
+            )
+        total_pages = int(payload.get("total_pages") or page) if isinstance(payload, dict) else page
+        if page >= total_pages:
+            break
+    return shows
+
+
+def _squarespace(venue: Venue, ctx: _Context) -> list[Show]:
+    base, params = _split_url(venue.url)
+    payload = ctx.get_json(base, {**params, "format": "json"})
+    items = []
+    if isinstance(payload, dict):
+        items = payload.get("upcoming") or payload.get("items") or []
+    shows: list[Show] = []
+    for item in items:
+        title = html.unescape(str(item.get("title") or "")).strip()
+        start = _parse_squarespace_start(item.get("startDate"), ctx.tz)
+        if not title or start is None:
+            continue
+        full = item.get("fullUrl") or item.get("url")
+        url = urllib.parse.urljoin(base, str(full)) if full else None
+        shows.append(Show(_clean_title(title, venue), start, venue, url))
+    return shows
+
+
 def _mrsmalls(venue: Venue, ctx: _Context) -> list[Show]:
     shows: list[Show] = []
     for room in _MRSMALLS_ROOMS:
@@ -552,6 +603,30 @@ def _parse_promowest_start(item: dict, tz: tzinfo) -> datetime | None:
     return value.replace(tzinfo=tz)
 
 
+def _parse_tribe_start(item: dict, tz: tzinfo) -> tuple[datetime | None, bool]:
+    raw = item.get("start_date")
+    if not raw:
+        return None, True
+    try:
+        value = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None, True
+    if item.get("all_day"):
+        return value.replace(hour=20, tzinfo=tz), False
+    return value.replace(tzinfo=tz), True
+
+
+def _parse_squarespace_start(value: Any, tz: tzinfo) -> datetime | None:
+    try:
+        millis = int(value)
+    except (TypeError, ValueError):
+        return None
+    try:
+        return datetime.fromtimestamp(millis / 1000, tz=tz)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def _parse_day(value: str, tz: tzinfo) -> datetime | None:
     for fmt in _TIME_FORMATS:
         try:
@@ -585,4 +660,6 @@ _ADAPTERS = {
     "jsonld-listing": _jsonld_listing,
     "jsonld-sitemap": _jsonld_sitemap,
     "mrsmalls": _mrsmalls,
+    "tribe": _tribe,
+    "squarespace": _squarespace,
 }

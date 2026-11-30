@@ -6,8 +6,8 @@ stays easy to edit. Each line:
     name | adapter | url [| lat,lon]
 
 Adapters name the site shape ("wp-posts", "promowest", "jsonld-listing",
-"jsonld-sitemap"). Coordinates are optional; without them the radius filter
-cannot place the show.
+"jsonld-sitemap", "mrsmalls", "tribe", "squarespace"). Coordinates are
+optional; without them the radius filter cannot place the show.
 """
 
 from __future__ import annotations
@@ -15,7 +15,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-ADAPTERS = ("wp-posts", "promowest", "jsonld-listing", "jsonld-sitemap", "mrsmalls")
+ADAPTERS = (
+    "wp-posts",
+    "promowest",
+    "jsonld-listing",
+    "jsonld-sitemap",
+    "mrsmalls",
+    "tribe",
+    "squarespace",
+)
 
 
 @dataclass(frozen=True, slots=True)

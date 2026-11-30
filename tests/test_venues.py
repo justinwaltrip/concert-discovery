@@ -362,3 +362,117 @@ class TestMrSmalls(unittest.TestCase):
         self.assertEqual(events[0].event_name, "Atreyu – The End is Not the End")
         self.assertEqual(events[0].start.hour, 19)
         self.assertEqual(events[0].url, "https://mrsmalls.com/events/atreyu/")
+
+
+TRIBE = Venue(
+    "Natalie's Grandview",
+    "tribe",
+    "https://venue.test/wp-json/tribe/events/v1/events",
+    39.9909,
+    -83.0320,
+)
+SQUARESPACE = Venue(
+    "No Class",
+    "squarespace",
+    "https://venue.test/events",
+    41.4826,
+    -81.7656,
+)
+
+
+class TestTribe(unittest.TestCase):
+    def test_parses_title_time_and_pagination(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append((url, dict(params)))
+            if params["page"] == 1:
+                return {
+                    "events": [
+                        {
+                            "title": "Raynes &#8211; Live",
+                            "start_date": "2027-02-20 20:00:00",
+                            "all_day": False,
+                            "url": "https://venue.test/event/raynes/",
+                        },
+                        {
+                            "title": "TINASHE",
+                            "start_date": "2027-01-10 19:00:00",
+                            "all_day": False,
+                        },
+                    ],
+                    "total_pages": 1,
+                }
+            return {"events": [], "total_pages": 1}
+
+        provider = FeedsProvider([TRIBE], TZ, get=fake_get)
+        self.assertEqual(provider.upcoming("Ashe", START, END), [])
+        events = provider.upcoming("Raynes", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Raynes – Live")
+        self.assertEqual(
+            (events[0].start.year, events[0].start.month, events[0].start.day, events[0].start.hour),
+            (2027, 2, 20, 20),
+        )
+        self.assertTrue(events[0].time_known)
+        self.assertEqual(events[0].url, "https://venue.test/event/raynes/")
+        self.assertEqual(calls[0][0], "https://venue.test/wp-json/tribe/events/v1/events")
+        self.assertEqual(calls[0][1]["per_page"], "100")
+
+    def test_all_day_event_is_time_tba(self) -> None:
+        def fake_get(url, params):
+            return {
+                "events": [
+                    {
+                        "title": "Raynes",
+                        "start_date": "2027-02-20 00:00:00",
+                        "all_day": True,
+                    }
+                ],
+                "total_pages": 1,
+            }
+
+        provider = FeedsProvider([TRIBE], TZ, get=fake_get)
+        events = provider.upcoming("Raynes", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertFalse(events[0].time_known)
+        self.assertEqual(events[0].start.hour, 20)
+
+
+class TestSquarespace(unittest.TestCase):
+    def test_parses_upcoming_items_and_absolute_urls(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append((url, dict(params)))
+            return {
+                "upcoming": [
+                    {
+                        "title": "Raynes",
+                        "startDate": 1800000000000,
+                        "fullUrl": "/events/raynes",
+                    },
+                    {"title": "HOLIDAY PHOTOS W/ SATAN", "startDate": 1795996800514},
+                ]
+            }
+
+        provider = FeedsProvider([SQUARESPACE], TZ, get=fake_get)
+        events = provider.upcoming("Raynes", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "No Class")
+        self.assertEqual(events[0].url, "https://venue.test/events/raynes")
+        self.assertEqual(calls[0][0], "https://venue.test/events")
+        self.assertEqual(calls[0][1]["format"], "json")
+
+    def test_uses_items_collection_as_fallback(self) -> None:
+        def fake_get(url, params):
+            return {
+                "items": [
+                    {"title": "Spirit — Big Thief", "startDate": 1800000000000},
+                ]
+            }
+
+        provider = FeedsProvider([SQUARESPACE], TZ, get=fake_get)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Spirit — Big Thief")

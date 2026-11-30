@@ -39,7 +39,8 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 
 - Providers compose: `--provider ticketmaster,feeds` (config `[provider] name`). `feeds` reads the
   gitignored `venues.txt` watchlist (`.example` tracked) with `wp-posts`, `promowest`,
-  `jsonld-listing`, `jsonld-sitemap`, and `mrsmalls` adapters. JSON-LD pages are cached under `cache/feeds/`.
+  `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`, `tribe` (The Events Calendar REST), and
+  `squarespace` adapters. JSON-LD pages are cached under `cache/feeds/`.
 - Nearby-city travel lives in `[[travel]]` tables (gitignored `config.local.toml`); an event is kept
   within any place's radius.
 - Tests use `unittest`; the offline `fixture` provider keeps `--demo` runnable with no key.

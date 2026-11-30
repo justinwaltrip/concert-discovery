@@ -59,9 +59,14 @@ name | adapter | url [| lat,lon]
 | `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD; follows `/page/N/` | Thunderbird Cafe & Music Hall (Etix) — point at `/shows/`, not the 20-event homepage widget |
 | `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk (sitemap-index children are followed) | Spirit (date-prefixed URLs), Preserving Underground (Wix), Buffalo Iron Works |
 | `mrsmalls` | WordPress microdata on the per-room listing pages | Mr. Smalls Theatre/Funhouse/Cafe/Sanctuary (Ticketmaster-ticketed) |
+| `tribe` | The Events Calendar REST: `/wp-json/tribe/events/v1/events`, `title` + `start_date`/`all_day`/`url` | Natalie's Grandview (Columbus), Sportsmen's Tavern (Buffalo) |
+| `squarespace` | Squarespace collection JSON: `<collection>?format=json`, `title` + `startDate` (epoch ms) + `fullUrl` | No Class (Cleveland), Nietzsche's (Buffalo) |
 
-The built-in watchlist currently pulls 366 events across 9 rooms in
-Pittsburgh + Columbus. Coordinates are optional but needed for the radius
+Kemba Live (Columbus) is a PromoWest/AXS room, so the `promowest` adapter
+covers that AXS gap without an AXS-specific client.
+
+The tracked example watchlist pulls ~830 shows across 15 rooms in Pittsburgh,
+Columbus, Cleveland, and Buffalo. Coordinates are optional but needed for the radius
 filter. Crafthouse titles carry no show time, so those events render as
 "time TBA" and become all-day `.ics` entries (20:00 is used only for
 sorting/windowing). JSON-LD pages are cached under `cache/feeds/` for a week,

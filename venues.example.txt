@@ -5,6 +5,8 @@
 #   promowest      PromoWest JSON API (Stage AE; Columbus rooms)
 #   jsonld-listing a listing page linking to event pages with JSON-LD
 #   jsonld-sitemap an XML sitemap of event pages with JSON-LD
+#   tribe          The Events Calendar REST API (/wp-json/tribe/events/v1/events)
+#   squarespace    Squarespace collection JSON (<collection>?format=json)
 #   lat,lon        optional but recommended; without coordinates the radius
 #                  filter cannot place the show.
 #
@@ -23,7 +25,14 @@ Mr. Smalls | mrsmalls | https://mrsmalls.com | 40.4809,-79.9723
 Newport Music Hall | promowest | https://promowestlive.com/api/events?venue=newport-music-hall | 39.9975,-83.0071
 A&R Music Bar | promowest | https://promowestlive.com/api/events?venue=a-and-r-music-bar | 39.9695,-83.0100
 The Basement | promowest | https://promowestlive.com/api/events?venue=the-basement | 39.9695,-83.0100
+Kemba Live | promowest | https://promowestlive.com/api/events?venue=kemba-live | 39.9698,-83.0101
+Natalie's Grandview | tribe | https://nataliesgrandview.com/wp-json/tribe/events/v1/events | 39.9909,-83.0320
+
+# Cleveland (travel city)
+No Class | squarespace | https://www.noclasscle.com/events | 41.4826,-81.7656
 
 # Buffalo (travel city). The event sitemap is `sitemap_index.xml` (advertised
 # in robots.txt); `sitemap.xml` 301s to it and the `www.` host 404s.
 Buffalo Iron Works | jsonld-sitemap | https://buffaloironworks.com/sitemap_index.xml | 42.8745,-78.8747
+Nietzsche's | squarespace | https://www.nietzschesbuffalo.com/events-music | 42.8994,-78.8794
+Sportsmen's Tavern | tribe | https://sportsmensbuffalo.com/wp-json/tribe/events/v1/events | 42.9164,-78.8737
