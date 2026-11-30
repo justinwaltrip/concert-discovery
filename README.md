@@ -34,6 +34,7 @@ Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrai
 - **Songkick API** — acquired by Suno (AI) late 2025. Public artist-events API + `Export2Excel` lost access. Every GitHub wrapper is archived/frozen (e.g. `songkickr` archived, `python-songkick` last push 2015). Do not use.
 - **Bandsintown API** — reportedly moved to **partner-only** access in 2025; the old free `app_id=codingbootcamp` trick likely no longer works. GitHub wrappers are dead (last pushes 2018–2019). Verify before betting on it.
 - **tidalapi** (any of the orgs) — 404 / 2021 / archived. Not a path.
+- **Concert Archives** (`concertarchives.org`) — has the data (e.g. Raynes @ Crafthouse, 2027-02-20, plus the full 2027 tour) but **not usable as a provider**: no public API (`/data-requests` only offers paid/licensed exports), the `/terms-of-use` "Automated Access and Data Use" clause explicitly bans bots/scrapers that build a dataset or feed a competing/aggregator product, and scripted requests 403 (bot protection). It's unverified user-generated past-concert data with resale-only ticket links. **Legit use:** manually read a band's upcoming list to *seed* `venues.txt` — not in the pipeline.
 
 ## The Tidal bridge (only if you want Tidal auto-pull on *your* machine)
 
