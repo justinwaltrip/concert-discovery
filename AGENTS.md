@@ -29,9 +29,13 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 `artists.txt → MusicBrainz (name → MBID, cached) → Ticketmaster (upcoming events) → radius + window filter → Markdown digest + .ics`
 
 - Artist list: hand-curated, sectioned text file (`artists.txt`, gitignored; start from `artists.example.txt`) shared by Justin + Marissa. Personal fixtures live in gitignored `fixtures/events.local.json`, merged over the tracked demo data.
-- Optional: Sone's MCP `get_favorite_artists` (Justin's Tidal, Linux box) only to populate the list.
+- Optional: Sone's MCP `get_favorite_artists` (Justin's Tidal) only to populate the list.
   `concert_discovery/sone.py` is the stdlib client; `--sone-print` / `--sync-sone` use it, and
   `--sync-sone` rewrites only the marked managed block in `artists.txt`.
+- Sone is Linux-only, so on macOS it runs as the prebuilt amd64 build in Docker
+  (`sone-container/`, `make sone` → MCP on 5577, VNC on 5900). It has no headless mode: the MCP server
+  starts inside the GUI process after a Tidal login. See README's "Running Sone on macOS".
+
 - Tests use `unittest`; the offline `fixture` provider keeps `--demo` runnable with no key.
 
 ## Before writing code

@@ -32,6 +32,9 @@ SONE_MCP_URL=http://127.0.0.1:5577/<token>/mcp python3 -m concert_discovery --so
 SONE_MCP_URL=... python3 -m concert_discovery --sync-sone --demo
 ```
 
+Sone is Linux-only, so on macOS the client talks to it inside Docker: `make sone` (details under
+"Running Sone on macOS" below).
+
 Layout: `concert_discovery/` (package), `artists.example.txt` (tracked template; copy to `artists.txt` — gitignored — and edit), `config.toml` (home + radius + window), `fixtures/events.json` (generic demo data, dates relative to today) plus optional gitignored `fixtures/events.local.json` for personal events (merged over the demo set), `tests/`.
 
 Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried). Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
@@ -52,11 +55,35 @@ Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrai
   - `get_favorite_albums`, `get_favorite_tracks`
   - `get_user_playlists`, `get_playlist_tracks`
   - `get_artist_top_tracks`, `search_tracks/albums/artists`
-- Implication: if *you* run Sone on your Linux box, "get my Tidal favorites as a list" is a one-call MCP `tools/call` — no reverse-engineering. Enable MCP in Sone settings, grab its token, call `http://<linux-host>:5577/mcp`.
+- Implication: if *you* run Sone on your Linux box, "get my Tidal favorites as a list" is a one-call MCP `tools/call` — no reverse-engineering. Enable MCP in Sone settings, grab its token, then reach it over `ssh -L 5577:127.0.0.1:5577 <host>` and call `http://127.0.0.1:5577/<token>/mcp`; it binds loopback only, so `http://<linux-host>:5577` does not work.
 - Still **does not** solve the concert half; it only replaces the manual artist list.
 - **POC client built 2026-11-29**: `concert_discovery/sone.py` speaks streamable-HTTP JSON-RPC
   (initialize → `tools/call get_favorite_artists`, paged 100 at a time) with stdlib only. Token goes in
   the URL path (`/ <token> /mcp`) or `--sone-token`/`SONE_MCP_TOKEN`; URL from `--sone-url`/`SONE_MCP_URL`.
+
+### Running Sone on macOS (Docker)
+
+There is no macOS build, and no headless mode to lean on: the MCP server is started by the GUI app,
+only after a Tidal login, and it binds `127.0.0.1:5577`. So the mac path is the prebuilt Linux build in
+a container with a virtual display (`sone-container/`, driven by `make sone`):
+
+```sh
+make sone                    # build + run as container "sone" (VNC 5900, MCP 5577)
+open vnc://localhost:5900    # VNC password "sone" (VNC_PASSWORD overrides)
+```
+
+In the VNC window use the **Login Code** tab (nothing inside the container can open a browser), approve
+the code once at link.tidal.com, then Settings → MCP → enable. `make sone-token` prints the URL:
+
+```sh
+SONE_MCP_URL=$(make -s sone-token) python3 -m concert_discovery --sone-print
+```
+
+Port layout: host `5577` → container `5578` (socat) → container `127.0.0.1:5577` (Sone). The forwarder
+is needed because a published port targets the container IP, not its loopback, and binding `5577` in the
+container directly makes Sone's own bind fail with `EADDRINUSE`. Caveats: amd64 under Rosetta, no audio
+device in the container (irrelevant for MCP), login/settings live in the `sone-config` volume. Verified
+end-to-end on macOS: `--sone-print` returned 70 favorite artists.
 
 ## Artist list source (pick one)
 

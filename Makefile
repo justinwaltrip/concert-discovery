@@ -1,4 +1,4 @@
-.PHONY: test demo run clean
+.PHONY: test demo run clean sone sone-stop sone-token
 
 test:
 	python3 -m unittest discover -s tests -v
@@ -12,3 +12,19 @@ run:
 
 clean:
 	rm -rf out cache
+
+# Sone in Docker (macOS hosts). Linux-only app; the container runs the amd64
+# build under Xvfb, republishes MCP on 5577, and exposes VNC on 5900.
+sone:
+	docker build --platform linux/amd64 -t sone-mcp sone-container
+	docker rm -f sone 2>/dev/null || true
+	docker run -d --name sone --restart unless-stopped --platform linux/amd64 \
+		-p 5577:5578 -p 5900:5900 -v sone-config:/root/.config/sone sone-mcp
+
+sone-stop:
+	docker rm -f sone
+
+# Print the MCP URL (with token) after enabling the server in Sone's settings.
+sone-token:
+	docker logs sone 2>&1 | grep -o 'http://127.0.0.1:5577/[a-f0-9]*/mcp' | tail -1
+
