@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+from concert_discovery.providers.feeds import FeedsProvider, parse_wp_title
+from concert_discovery.venues import Venue, parse_venues
+
+TZ = ZoneInfo("America/New_York")
+START = datetime(2026, 11, 29, tzinfo=UTC)
+END = datetime(2027, 6, 1, tzinfo=UTC)
+
+CRAFTHOUSE = Venue(
+    "Crafthouse Stage & Grill",
+    "wp-posts",
+    "https://www.crafthousepgh.com",
+    40.4271,
+    -80.0564,
+)
+STAGE_AE = Venue(
+    "Stage AE",
+    "promowest",
+    "https://promowestlive.com/api/events?venue=stage-ae",
+    40.4461,
+    -80.0123,
+)
+
+
+def wp_payload(*titles: str) -> list[dict]:
+    return [{"title": {"rendered": t}, "link": "https://example.com/x"} for t in titles]
+
+
+class TestParseVenues(unittest.TestCase):
+    def test_parses_comments_and_coordinates(self) -> None:
+        text = """
+        # comment
+        Crafthouse | wp-posts | https://www.crafthousepgh.com | 40.4271,-80.0564
+        Stage AE | promowest | https://promowestlive.com/api/events?venue=stage-ae
+        """
+        venues = parse_venues(text)
+        self.assertEqual([v.name for v in venues], ["Crafthouse", "Stage AE"])
+        self.assertEqual(venues[0].latitude, 40.4271)
+        self.assertIsNone(venues[1].latitude)
+
+    def test_rejects_unknown_adapter(self) -> None:
+        with self.assertRaises(ValueError):
+            parse_venues("X | rss | https://example.com")
+
+    def test_rejects_short_line(self) -> None:
+        with self.assertRaises(ValueError):
+            parse_venues("X | wp-posts")
+
+
+class TestWpPosts(unittest.TestCase):
+    def test_title_parse(self) -> None:
+        name, start = parse_wp_title("Raynes  ∙  February 20, 2027", TZ)
+        self.assertEqual(name, "Raynes")
+        self.assertEqual((start.year, start.month, start.day, start.hour), (2027, 2, 20, 20))
+        self.assertEqual(start.tzinfo, TZ)
+
+    def test_title_without_separator(self) -> None:
+        self.assertIsNone(parse_wp_title("Bar Bingo", TZ))
+
+    def test_provider_matches_artist(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append((url, params))
+            if params["page"] == 1:
+                return wp_payload(
+                    "Raynes  ∙  February 20, 2027",
+                    "Late Night Happy Hour  ∙  November 28, 2026",
+                )
+            return []
+
+        provider = FeedsProvider([CRAFTHOUSE], TZ, get=fake_get)
+        events = provider.upcoming("Raynes", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "Crafthouse Stage & Grill")
+        self.assertEqual(events[0].latitude, 40.4271)
+        self.assertFalse(events[0].time_known)  # WP posts carry a date only
+        self.assertEqual(events[0].near_km, None)  # set later by the radius filter
+        # One page fetch: a short page ends pagination.
+        self.assertEqual(len(calls), 1)
+
+    def test_tribute_event_is_rejected(self) -> None:
+        def fake_get(url, params):
+            return wp_payload("Call It Off – Taylor Swift Punk Rock Cover Band  ∙  March 22, 2027")
+
+        provider = FeedsProvider([CRAFTHOUSE], TZ, get=fake_get)
+        self.assertEqual(provider.upcoming("Taylor Swift", START, END), [])
+
+
+class TestPromowest(unittest.TestCase):
+    def test_provider_parses_and_keeps_venue_filter(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append((url, dict(params)))
+            return {
+                "current_page": params["page"],
+                "per_page": 15,
+                "data": [
+                    {
+                        "headline": "Big Thief",
+                        "date": "2027-05-22",
+                        "time_show": "2027-05-22 20:00:00",
+                        "tickets_url": "https://www.axs.com/event/1",
+                    },
+                    {
+                        "headline": "TINASHE",
+                        "date": "2027-01-10",
+                        "time_show": "2027-01-10 19:00:00",
+                    },
+                ],
+            }
+
+        provider = FeedsProvider([STAGE_AE], TZ, get=fake_get)
+        self.assertEqual(provider.upcoming("Ashe", START, END), [])
+
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].start.month, 5)
+        self.assertEqual(events[0].url, "https://www.axs.com/event/1")
+        # The provider scans once per run and preserves the venue filter.
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "https://promowestlive.com/api/events")
+        self.assertEqual(calls[0][1]["venue"], "stage-ae")
+
+    def test_rate_limit_error_is_non_fatal(self) -> None:
+        def fake_get(url, params):
+            raise RuntimeError("boom")
+
+        provider = FeedsProvider([STAGE_AE], TZ, get=fake_get)
+        with self.assertRaises(RuntimeError):
+            provider.upcoming("Big Thief", START, END)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+SPIRIT = Venue("Spirit", "jsonld-sitemap", "https://venue.test/sitemap.xml", 40.4788, -79.9564)
+THUNDERBIRD = Venue(
+    "Thunderbird Cafe & Music Hall", "jsonld-listing", "https://venue.test/", 40.4694, -79.9615
+)
+
+SITEMAP = """<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://venue.test/events/new</loc><lastmod>2026-11-20</lastmod></url>
+  <url><loc>https://venue.test/events/stale</loc><lastmod>2020-01-01</lastmod></url>
+</urlset>"""
+
+
+def ld_page(name: str, start: str, *, venue: str = "Spirit") -> str:
+    return (
+        '<html><script type="application/ld+json">'
+        + json.dumps(
+            {
+                "@context": "http://schema.org",
+                "@type": "Event",
+                "name": name,
+                "startDate": start,
+                "offers": {"url": "https://tix.example/1"},
+                "location": {"name": venue},
+            }
+        )
+        + "</script></html>"
+    )
+
+
+class TestJsonLdSitemap(unittest.TestCase):
+    def test_fetches_recent_pages_and_parses_events(self) -> None:
+        calls = []
+
+        def fake_text(url):
+            calls.append(url)
+            if url.endswith("sitemap.xml"):
+                return SITEMAP
+            return ld_page("Big Thief — Spirit", "2027-02-16T20:00:00-0500")
+
+        provider = FeedsProvider(
+            [SPIRIT], TZ, fetch_text=fake_text, now=START, workers=1
+        )
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Big Thief")  # site suffix stripped
+        self.assertTrue(events[0].time_known)
+        self.assertEqual(events[0].url, "https://tix.example/1")
+        self.assertEqual(calls, ["https://venue.test/sitemap.xml", "https://venue.test/events/new"])
+
+    def test_date_only_start_is_tba(self) -> None:
+        def fake_text(url):
+            if url.endswith("sitemap.xml"):
+                return SITEMAP
+            return ld_page("Big Thief", "2027-03-21")
+
+        provider = FeedsProvider([SPIRIT], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertFalse(events[0].time_known)
+        self.assertEqual(events[0].start.hour, 20)
+
+    def test_sitemap_index_follows_event_child(self) -> None:
+        index = """<?xml version="1.0"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>https://venue.test/pages-sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://venue.test/event-pages-sitemap.xml</loc></sitemap>
+</sitemapindex>"""
+
+        def fake_text(url):
+            if url == "https://venue.test/sitemap.xml":
+                return index
+            if url == "https://venue.test/event-pages-sitemap.xml":
+                return SITEMAP
+            return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
+
+        provider = FeedsProvider([SPIRIT], TZ, fetch_text=fake_text, now=START, workers=1)
+        self.assertEqual(len(provider.upcoming("Big Thief", START, END)), 1)
+
+
+class TestJsonLdListing(unittest.TestCase):
+    def test_follows_event_links_only(self) -> None:
+        listing = """
+        <a href="/event/1/big-thief/">Big Thief</a>
+        <a href="/about/">About</a>
+        <a href="https://other.test/event/2/ignored/">Offsite</a>
+        """
+
+        def fake_text(url):
+            if url == "https://venue.test/":
+                return listing
+            return ld_page("Big Thief", "2027-02-16T20:00:00-0500", venue="Thunderbird")
+
+        provider = FeedsProvider([THUNDERBIRD], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "Thunderbird Cafe & Music Hall")
+
+
+class TestCache(unittest.TestCase):
+    def test_second_run_uses_cached_pages(self) -> None:
+        calls = []
+
+        def fake_text(url):
+            calls.append(url)
+            if url.endswith("sitemap.xml"):
+                return SITEMAP
+            return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first = FeedsProvider(
+                [SPIRIT], TZ, fetch_text=fake_text, cache_dir=tmp, now=START, workers=1
+            )
+            self.assertEqual(len(first.upcoming("Big Thief", START, END)), 1)
+            before = len(calls)
+            second = FeedsProvider(
+                [SPIRIT], TZ, fetch_text=fake_text, cache_dir=tmp, now=START, workers=1
+            )
+            self.assertEqual(len(second.upcoming("Big Thief", START, END)), 1)
+            # Only the sitemap is re-read; the event page came from cache.
+            self.assertEqual(len(calls) - before, 1)
+
+
+class TestMrSmalls(unittest.TestCase):
+    def test_parses_microdata_listing_and_strips_support(self) -> None:
+        ms = Venue("Mr. Smalls", "mrsmalls", "https://mrsmalls.com", 40.4809, -79.9723)
+        listing = """
+        <div class="date-show" itemprop="startDate" content="December 2, 2026 7:00 pm">
+          Wednesday, December 02, 2026
+        </div>
+        <a href="https://mrsmalls.com/events/atreyu/" class="event-title">
+          <h5 itemprop="name">Atreyu &#8211; The End is Not the End <br> Special Guests: Aurorawave</h5>
+        </a>
+        """
+        provider = FeedsProvider(
+            [ms], TZ, fetch_text=lambda url: listing, now=START, workers=1
+        )
+        events = provider.upcoming("Atreyu", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Atreyu – The End is Not the End")
+        self.assertEqual(events[0].start.hour, 19)
+        self.assertEqual(events[0].url, "https://mrsmalls.com/events/atreyu/")

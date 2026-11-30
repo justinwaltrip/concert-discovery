@@ -1,0 +1,544 @@
+"""Venue/promoter calendar provider.
+
+Ticketmaster misses Etix/AXS shows (and is now company/partner-gated), so this
+provider reads venue calendars directly. It pulls each calendar once per run
+and matches line-ups locally against the tracked artist list.
+
+Supported site shapes (verified 2026-11-30):
+
+- ``wp-posts``      — WordPress REST posts, title ``Artist ∙ Date``
+  (Crafthouse Stage & Grill).
+- ``promowest``     — PromoWest JSON API, ``headline`` + ``date``/``time_show``
+  (Stage AE, Newport Music Hall, A&R Music Bar, The Basement).
+- ``jsonld-listing``— a listing page linking to event pages, each with
+  ``schema.org`` JSON-LD (Thunderbird Cafe & Music Hall).
+- ``jsonld-sitemap``— an XML sitemap listing event pages with JSON-LD
+  (Spirit, Preserving Underground). Pages are cached so repeat runs are cheap.
+- ``mrsmalls``     — WordPress microdata on the per-room listing pages
+  (Mr. Smalls Theatre / Funhouse / Cafe / Sanctuary).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+import sys
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, tzinfo
+from datetime import time as dtime
+from pathlib import Path
+from typing import Any
+
+from ..http import HTTPError, get_json, get_text, make_limiter
+from ..matching import names_match, normalize
+from ..models import Event
+from ..venues import Venue
+
+GetJson = Callable[[str, dict[str, Any] | None], Any]
+GetText = Callable[[str], str]
+
+_TITLE_SEP = re.compile(r"\s*[∙•·]\s*")
+_TIME_FORMATS = ("%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y")
+_LD_JSON = re.compile(
+    r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.DOTALL | re.IGNORECASE
+)
+_HREF = re.compile(r'href=["\']([^"\']+)["\']', re.IGNORECASE)
+_EVENT_PATH = re.compile(r"/(?:events?|shows?|calendar)/[^/]+", re.IGNORECASE)
+_DATE_IN_PATH = re.compile(r"/(\d{4})/(\d{2})/(\d{2})/")
+_SITEMAP_RECENT_DAYS = 400
+_CACHE_TTL_SECONDS = 7 * 24 * 3600
+_CACHE_VERSION = 1
+_MRSMALLS_ROOMS = ("theatre", "funhouse", "cafe", "sanctuary", "offiste")
+_MS_EVENT = re.compile(
+    r'itemprop="startDate"[^>]*content="([^"]+)".*?'
+    r'href="(https://mrsmalls\.com/events/[^"]+)".*?'
+    r'itemprop="name"[^>]*>\s*(.*?)\s*</h[1-6]>',
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Show:
+    title: str
+    start: datetime
+    venue: Venue
+    url: str | None = None
+    time_known: bool = True
+
+
+class FeedsProvider:
+    name = "feeds"
+
+    def __init__(
+        self,
+        venues: list[Venue],
+        tz: tzinfo,
+        *,
+        get: GetJson | None = None,
+        fetch_text: GetText | None = None,
+        cache_dir: str | Path | None = None,
+        user_agent: str = "concert-discovery-poc/0.1",
+        min_interval: float = 0.25,
+        max_pages: int = 300,
+        workers: int = 5,
+        now: datetime | None = None,
+    ) -> None:
+        self.venues = venues
+        limiter = make_limiter(min_interval)
+        headers = {"User-Agent": user_agent, "Accept": "application/json"}
+        self._ctx = _Context(
+            tz=tz,
+            now=now or datetime.now(tz),
+            get_json=get
+            or (lambda url, params: get_json(url, params, headers=headers, limiter=limiter)),
+            get_text=fetch_text
+            or (lambda url: get_text(url, headers={"User-Agent": user_agent})),
+            cache=_Cache(cache_dir),
+            max_pages=max_pages,
+            workers=workers,
+        )
+        self._shows: list[Show] | None = None
+
+    def upcoming(self, artist: str, start: datetime, end: datetime) -> list[Event]:
+        events: list[Event] = []
+        for show in self._load():
+            if show.start < start or show.start > end:
+                continue
+            if not names_match(artist, show.title):
+                continue
+            events.append(
+                Event(
+                    artist=artist,
+                    event_name=show.title,
+                    start=show.start,
+                    venue=show.venue.name,
+                    time_known=show.time_known,
+                    latitude=show.venue.latitude,
+                    longitude=show.venue.longitude,
+                    url=show.url,
+                    source=self.name,
+                )
+            )
+        return events
+
+    def _load(self) -> list[Show]:
+        if self._shows is not None:
+            return self._shows
+        shows: list[Show] = []
+        for venue in self.venues:
+            adapter = _ADAPTERS.get(venue.adapter)
+            if adapter is None:
+                print(f"  feeds: unknown adapter {venue.adapter!r} for {venue.name}", file=sys.stderr)
+                continue
+            try:
+                found = adapter(venue, self._ctx)
+                shows.extend(found)
+                print(f"  feeds: {venue.name}: {len(found)} event(s)", file=sys.stderr)
+            except HTTPError as exc:
+                print(f"  feeds: {venue.name}: HTTP {exc.status}", file=sys.stderr)
+            except (ValueError, KeyError, TypeError, ET.ParseError) as exc:
+                print(f"  feeds: {venue.name}: bad payload ({exc})", file=sys.stderr)
+        self._shows = _dedupe(shows)
+        return self._shows
+
+
+@dataclass(slots=True)
+class _Context:
+    tz: tzinfo
+    now: datetime
+    get_json: GetJson
+    get_text: GetText
+    cache: _Cache
+    max_pages: int
+    workers: int
+
+    def shows_for_pages(self, venue: Venue, urls: Iterable[str]) -> list[Show]:
+        pages = list(dict.fromkeys(urls))[: self.max_pages]
+        if not pages:
+            return []
+        shows: list[Show] = []
+        if len(pages) == 1 or self.workers <= 1:
+            for url in pages:
+                shows.extend(self.shows_from_page(url, venue))
+            return shows
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            for found in pool.map(lambda url: self.shows_from_page(url, venue), pages):
+                shows.extend(found)
+        return shows
+
+    def shows_from_page(self, url: str, venue: Venue) -> list[Show]:
+        nodes = self.cache.get(url)
+        if nodes is None:
+            nodes = _jsonld_nodes(self.get_text(url))
+            self.cache.set(url, nodes)
+        shows = []
+        for node in nodes:
+            show = _show_from_node(node, venue, self.tz)
+            if show is not None:
+                shows.append(show)
+        return shows
+
+
+class _Cache:
+    """Small on-disk cache of parsed JSON-LD event nodes per page URL."""
+
+    def __init__(self, root: str | Path | None, ttl: float = _CACHE_TTL_SECONDS) -> None:
+        self.root = Path(root) if root else None
+        self.ttl = ttl
+
+    def _path(self, url: str) -> Path:
+        assert self.root is not None
+        return self.root / f"{hashlib.sha1(url.encode()).hexdigest()}.json"
+
+    def get(self, url: str) -> list[dict] | None:
+        if self.root is None:
+            return None
+        try:
+            data = json.loads(self._path(url).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if data.get("version") != _CACHE_VERSION or data.get("url") != url:
+            return None
+        if time.time() - float(data.get("fetched", 0)) > self.ttl:
+            return None
+        nodes = data.get("nodes")
+        return nodes if isinstance(nodes, list) else None
+
+    def has(self, url: str) -> bool:
+        return self.get(url) is not None
+
+    def set(self, url: str, nodes: list[dict]) -> None:
+        if self.root is None:
+            return
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            self._path(url).write_text(
+                json.dumps(
+                    {"version": _CACHE_VERSION, "url": url, "fetched": time.time(), "nodes": nodes}
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+
+def _wp_posts(venue: Venue, ctx: _Context) -> list[Show]:
+    base = venue.url.rstrip("/") + "/wp-json/wp/v2/posts"
+    shows: list[Show] = []
+    for page in range(1, 6):
+        payload = ctx.get_json(
+            base,
+            {
+                "per_page": 100,
+                "page": page,
+                "orderby": "date",
+                "order": "asc",
+                "_fields": "title,date,link",
+            },
+        )
+        if not isinstance(payload, list) or not payload:
+            break
+        for post in payload:
+            title = html.unescape((post.get("title") or {}).get("rendered") or "").strip()
+            parsed = parse_wp_title(title, ctx.tz)
+            if parsed is None:
+                continue
+            name, start = parsed
+            # WP titles carry a date only; keep 20:00 for sorting/windowing
+            # but mark the time as TBA in the digest and .ics.
+            shows.append(Show(name, start, venue, post.get("link"), time_known=False))
+        if len(payload) < 100:
+            break
+    return shows
+
+
+def parse_wp_title(title: str, tz: tzinfo) -> tuple[str, datetime] | None:
+    """Parse ``Artist  ∙  February 20, 2027`` into (artist, local start)."""
+    parts = _TITLE_SEP.split(title)
+    if len(parts) < 2:
+        return None
+    name = parts[0].strip()
+    day = _parse_day(parts[-1].strip(), tz)
+    if not name or day is None:
+        return None
+    return name, day
+
+
+def _promowest(venue: Venue, ctx: _Context) -> list[Show]:
+    base, params = _split_url(venue.url)
+    shows: list[Show] = []
+    for page in range(1, 21):
+        payload = ctx.get_json(base, {**params, "page": page})
+        data = payload.get("data") if isinstance(payload, dict) else payload
+        if not data:
+            break
+        for item in data:
+            if item.get("date_tbd"):
+                continue
+            title = (item.get("headline") or item.get("composed_headline") or "").strip()
+            start = _parse_promowest_start(item, ctx.tz)
+            if not title or start is None:
+                continue
+            shows.append(
+                Show(title, start, venue, item.get("tickets_url") or item.get("url"))
+            )
+        per_page = int(payload.get("per_page", 15) or 15) if isinstance(payload, dict) else 15
+        if len(data) < per_page:
+            break
+    return shows
+
+
+def _mrsmalls(venue: Venue, ctx: _Context) -> list[Show]:
+    shows: list[Show] = []
+    for room in _MRSMALLS_ROOMS:
+        text = ctx.get_text(f"https://mrsmalls.com/listing/upcoming-{room}-events/")
+        for match in _MS_EVENT.finditer(text):
+            raw_date, url, raw_title = match.groups()
+            start = _parse_ms_date(raw_date, ctx.tz)
+            title = _clean_ms_title(raw_title)
+            if title and start is not None:
+                shows.append(Show(title, start, venue, html.unescape(url), time_known=True))
+    return _dedupe(shows)
+
+
+def _clean_ms_title(raw: str) -> str:
+    text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.split(r"\s+(?:special guests?|support)\s*:", text, maxsplit=1, flags=re.IGNORECASE)[0]
+    return text.strip()
+
+
+def _parse_ms_date(value: str, tz: tzinfo) -> datetime | None:
+    for fmt in ("%B %d, %Y %I:%M %p", "%B %d, %Y %I %p"):
+        try:
+            return datetime.strptime(value.strip(), fmt).replace(tzinfo=tz)
+        except ValueError:
+            continue
+    return None
+
+
+def _jsonld_listing(venue: Venue, ctx: _Context) -> list[Show]:
+    text = ctx.get_text(venue.url)
+    return ctx.shows_for_pages(venue, _event_links(text, venue.url))
+
+
+def _event_links(text: str, base: str) -> list[str]:
+    netloc = urllib.parse.urlsplit(base).netloc
+    links: list[str] = []
+    for href in _HREF.findall(text):
+        url = urllib.parse.urljoin(base, html.unescape(href))
+        parts = urllib.parse.urlsplit(url)
+        if parts.netloc != netloc or not _EVENT_PATH.search(parts.path):
+            continue
+        clean = urllib.parse.urlunsplit(parts._replace(query="", fragment=""))
+        if clean.rstrip("/") == base.rstrip("/"):
+            continue
+        links.append(clean)
+    return list(dict.fromkeys(links))
+
+
+def _jsonld_sitemap(venue: Venue, ctx: _Context) -> list[Show]:
+    today = ctx.now.date()
+    entries = _sitemap_entries(venue.url, ctx)
+    # Some calendars (Spirit) publish every show at a dated URL and also keep
+    # undated slugs for old events. If dated URLs exist, trust only those and
+    # skip the archive rather than following stale lastmod stamps.
+    dated_sitemap = any(_date_in_path(loc) is not None for loc, _ in entries)
+    urls: list[str] = []
+    for loc, lastmod in entries:
+        dated = _date_in_path(loc)
+        if dated_sitemap:
+            if dated is not None and dated >= today:
+                urls.append(loc)
+        elif ctx.cache.has(loc) or _recent(lastmod, today):
+            urls.append(loc)
+        if len(urls) >= ctx.max_pages:
+            break
+    return ctx.shows_for_pages(venue, urls)
+
+
+def _sitemap_entries(url: str, ctx: _Context, depth: int = 0) -> list[tuple[str, str | None]]:
+    if depth > 2:
+        return []
+    root = ET.fromstring(ctx.get_text(url))
+    if _local(root.tag) == "sitemapindex":
+        entries: list[tuple[str, str | None]] = []
+        for node in root:
+            loc = _child_text(node, "loc")
+            if loc and "event" in loc.casefold():
+                entries.extend(_sitemap_entries(loc, ctx, depth + 1))
+        return entries
+    entries = []
+    for node in root:
+        if _local(node.tag) != "url":
+            continue
+        loc = _child_text(node, "loc")
+        if loc:
+            entries.append((loc, _child_text(node, "lastmod")))
+    return entries
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _child_text(node: ET.Element, name: str) -> str | None:
+    for child in node:
+        if _local(child.tag) == name:
+            return (child.text or "").strip() or None
+    return None
+
+
+def _date_in_path(url: str) -> date | None:
+    match = _DATE_IN_PATH.search(urllib.parse.urlsplit(url).path)
+    if not match:
+        return None
+    try:
+        return date(*map(int, match.groups()))
+    except ValueError:
+        return None
+
+
+def _recent(lastmod: str | None, today: date) -> bool:
+    if not lastmod:
+        return False
+    try:
+        modified = date.fromisoformat(lastmod[:10])
+    except ValueError:
+        return False
+    return modified >= today - timedelta(days=_SITEMAP_RECENT_DAYS)
+
+
+def _jsonld_nodes(text: str) -> list[dict]:
+    nodes: list[dict] = []
+    for block in _LD_JSON.findall(text):
+        try:
+            payload = json.loads(block)
+        except json.JSONDecodeError:
+            continue
+        nodes.extend(_flatten(payload))
+    return nodes
+
+
+def _flatten(node: Any) -> list[dict]:
+    if isinstance(node, list):
+        out: list[dict] = []
+        for item in node:
+            out.extend(_flatten(item))
+        return out
+    if not isinstance(node, dict):
+        return []
+    out = [node]
+    graph = node.get("@graph")
+    if graph is not None:
+        out.extend(_flatten(graph))
+    return out
+
+
+def _show_from_node(node: dict, venue: Venue, tz: tzinfo) -> Show | None:
+    if not _is_event(node.get("@type")):
+        return None
+    title = _clean_title(html.unescape(str(node.get("name") or "")), venue)
+    start = _parse_iso(node.get("startDate"), tz)
+    if not title or start is None:
+        return None
+    when, time_known = start
+    return Show(title, when, venue, _offer_url(node), time_known=time_known)
+
+
+def _is_event(value: Any) -> bool:
+    types = value if isinstance(value, list) else [value]
+    return any("Event" in str(item) for item in types)
+
+
+def _offer_url(node: dict) -> str | None:
+    offers = node.get("offers")
+    if isinstance(offers, list):
+        offers = offers[0] if offers else None
+    if isinstance(offers, dict) and offers.get("url"):
+        return str(offers["url"])
+    url = node.get("url")
+    return str(url) if url else None
+
+
+def _parse_iso(value: Any, tz: tzinfo) -> tuple[datetime, bool] | None:
+    if not value:
+        return None
+    raw = str(value).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if "T" not in raw:
+        return parsed.replace(hour=20, tzinfo=tz), False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=tz)
+    return parsed, True
+
+
+def _clean_title(title: str, venue: Venue) -> str:
+    """Drop site suffixes like ``Christmas on the Moon — Spirit``."""
+    for sep in (" — ", " – ", " | "):
+        if sep not in title:
+            continue
+        head, tail = title.rsplit(sep, 1)
+        tail_norm, venue_norm = normalize(tail), normalize(venue.name)
+        if tail_norm and venue_norm and (tail_norm in venue_norm or venue_norm in tail_norm):
+            return head.strip()
+    return " ".join(title.split())
+
+
+def _parse_promowest_start(item: dict, tz: tzinfo) -> datetime | None:
+    raw = item.get("time_show") or item.get("date")
+    if not raw:
+        return None
+    try:
+        value = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    if value.time() == dtime(0, 0) and item.get("time_show") is None:
+        value = value.replace(hour=20)
+    return value.replace(tzinfo=tz)
+
+
+def _parse_day(value: str, tz: tzinfo) -> datetime | None:
+    for fmt in _TIME_FORMATS:
+        try:
+            return datetime.strptime(value, fmt).replace(hour=20, tzinfo=tz)
+        except ValueError:
+            continue
+    return None
+
+
+def _split_url(url: str) -> tuple[str, dict[str, str]]:
+    parts = urllib.parse.urlsplit(url)
+    base = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+    return base, dict(urllib.parse.parse_qsl(parts.query))
+
+
+def _dedupe(shows: list[Show]) -> list[Show]:
+    seen: set[tuple[str, str, str]] = set()
+    out: list[Show] = []
+    for show in shows:
+        key = (show.venue.name.casefold(), show.start.isoformat(), show.title.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(show)
+    return out
+
+
+_ADAPTERS = {
+    "wp-posts": _wp_posts,
+    "promowest": _promowest,
+    "jsonld-listing": _jsonld_listing,
+    "jsonld-sitemap": _jsonld_sitemap,
+    "mrsmalls": _mrsmalls,
+}

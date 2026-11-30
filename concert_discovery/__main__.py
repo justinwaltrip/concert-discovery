@@ -10,7 +10,7 @@ from pathlib import Path
 from . import __version__
 from .artists import load_artists, unique_names, upsert_block
 from .config import load_config
-from .filter import select_events
+from .filter import assign_best_artist, select_events
 from .musicbrainz import MusicBrainzResolver
 from .providers import build_provider
 from .render import render_ics, render_markdown
@@ -25,7 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", default="config.toml", help="config file (default: config.toml)")
     p.add_argument("--artists", help="artist list file (overrides config)")
     p.add_argument("--out", help="output directory (overrides config)")
-    p.add_argument("--provider", choices=["ticketmaster", "fixture"], help="concert source")
+    p.add_argument("--venues", help="venue watchlist file (overrides config)")
+    p.add_argument(
+        "--provider",
+        help="concert source(s), comma-separated: ticketmaster, feeds, fixture",
+    )
     p.add_argument("--radius", type=float, metavar="KM", help="radius in km")
     p.add_argument("--days", type=int, metavar="N", help="look-ahead window in days")
     p.add_argument("--demo", action="store_true", help="offline fixtures, no API key needed")
@@ -33,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mbids",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="resolve names via MusicBrainz (default: on for live, off for demo)",
+        help="resolve names via MusicBrainz (default: on for Ticketmaster, off for feeds/demo)",
     )
     p.add_argument("--strict-location", action="store_true", help="drop events with unknown coordinates")
     p.add_argument(
@@ -66,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
         include_local=not args.demo,
     )
     artists_path = args.artists or cfg.artists_path
+    if args.venues:
+        cfg.venues_path = args.venues
     out_dir = Path(args.out or cfg.out_dir)
 
     if args.sone_print or args.sync_sone:
@@ -101,12 +107,20 @@ def main(argv: list[str] | None = None) -> int:
     now = datetime.now(UTC)
     end = now + timedelta(days=cfg.search.window_days)
 
-    resolve_mbids = args.mbids if args.mbids is not None else not args.demo
+    # MBIDs only matter for Ticketmaster's keyword search; venue feeds match
+    # against the local artist list, so skip the ~1s/artist lookups by default.
+    resolve_mbids = args.mbids
+    if resolve_mbids is None:
+        resolve_mbids = not args.demo and "ticketmaster" in provider.name
     resolver = None
     if resolve_mbids:
         resolver = MusicBrainzResolver(
             Path(cfg.cache_dir) / "musicbrainz.json",
             user_agent=cfg.user_agent,
+        )
+        print(
+            f"  resolving {len(names)} artist name(s) via MusicBrainz (~1s each, cached)",
+            file=sys.stderr,
         )
 
     events = []
@@ -123,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {name}: {len(found)} raw result(s)", file=sys.stderr)
         events.extend(found)
 
+    events = assign_best_artist(events, names)
     selected = select_events(
         events,
         cfg.home,
@@ -130,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
         radius_km=cfg.search.radius_km,
         window_days=cfg.search.window_days,
         strict_location=args.strict_location,
+        travel=cfg.travel,
     )
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -140,8 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ics_path.write_text(render_ics(selected, cfg, now=now), encoding="utf-8")
 
+    reach = f"{cfg.home.label}"
+    if cfg.travel:
+        reach += " + " + ", ".join(place.label for place in cfg.travel)
     print(
-        f"\n{len(selected)} show(s) within {cfg.search.radius_km:g} km of {cfg.home.label} "
+        f"\n{len(selected)} show(s) near {reach} "
         f"in the next {cfg.search.window_days} days.",
         file=sys.stderr,
     )

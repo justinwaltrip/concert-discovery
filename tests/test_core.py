@@ -4,7 +4,7 @@ import unittest
 
 from concert_discovery.artists import Artist, parse_artists, unique_names, upsert_block
 from concert_discovery.geo import haversine_km
-from concert_discovery.matching import names_match, normalize
+from concert_discovery.matching import best_artist, is_tribute, names_match, normalize
 
 
 class TestArtists(unittest.TestCase):
@@ -72,6 +72,23 @@ class TestMatching(unittest.TestCase):
         self.assertTrue(names_match("The National", "National"))
         self.assertTrue(names_match("Phoebe Bridgers", "phoebe bridgers"))
         self.assertFalse(names_match("Big Thief", "Taylor Swift"))
+
+    def test_containment_is_token_based(self) -> None:
+        # Regression: "TINASHE" used to substring-match "Ashe".
+        self.assertFalse(names_match("Ashe", "TINASHE"))
+        self.assertFalse(names_match("RAYE", "RAYE of Sunshine"))
+        self.assertTrue(names_match("Donald Lawrence", "Donald Lawrence & Company"))
+
+    def test_rejects_tribute_and_cover_acts(self) -> None:
+        self.assertTrue(is_tribute("Call It Off – Taylor Swift Punk Rock Cover Band"))
+        self.assertTrue(is_tribute("The Taylor Party: A Swiftie Dance Night"))
+        self.assertFalse(names_match("Taylor Swift", "Call It Off – Taylor Swift Punk Rock Cover Band"))
+        self.assertFalse(is_tribute("Taylor Swift"))
+
+    def test_best_artist_prefers_longest_containment(self) -> None:
+        names = ["Lawrence", "Donald Lawrence"]
+        self.assertEqual(best_artist("Donald Lawrence & Company", names), ("Donald Lawrence", 1))
+        self.assertEqual(best_artist("Lawrence", names), ("Lawrence", 0))
 
 
 if __name__ == "__main__":

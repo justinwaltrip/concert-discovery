@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..http import HTTPError, get_json, make_limiter
-from ..matching import names_match
+from ..matching import is_tribute, names_match
 from ..models import Event
 
 BASE = "https://app.ticketmaster.com/discovery/v2/events.json"
@@ -69,6 +69,9 @@ def parse_events(data: Any, artist: str) -> list[Event]:
 
 
 def _parse_event(raw: dict, artist: str) -> Event | None:
+    name = raw.get("name", "")
+    if is_tribute(name):
+        return None
     attractions = (raw.get("_embedded") or {}).get("attractions") or []
     names = [a.get("name", "") for a in attractions]
     # Ticketmaster keyword search can return co-billed or unrelated shows.

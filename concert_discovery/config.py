@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from .geo import Point
 
 DEFAULT_CONFIG_PATH = "config.toml"
+DEFAULT_USER_AGENT = "concert-discovery-poc/0.1 (https://github.com/)"
 LOCAL_OVERRIDE_NAME = "config.local.toml"
 
 
@@ -21,6 +22,7 @@ class Home:
     lon: float
     label: str = "home"
     timezone: str = "UTC"
+    radius_km: float | None = None
 
     @property
     def tz(self) -> ZoneInfo:
@@ -29,6 +31,11 @@ class Home:
     @property
     def point(self) -> Point:
         return Point(self.lat, self.lon)
+
+
+# A nearby city worth travelling to. Same shape as Home; radius_km falls back
+# to `[search] radius_km` when omitted.
+Place = Home
 
 
 @dataclass(slots=True)
@@ -41,12 +48,14 @@ class Search:
 class Config:
     home: Home
     search: Search = field(default_factory=Search)
-    provider: str = "ticketmaster"
+    provider: str = "feeds"
     artists_path: str = "artists.txt"
+    venues_path: str = "venues.txt"
     out_dir: str = "out"
     cache_dir: str = "cache"
     fixtures_path: str = "fixtures/events.json"
-    user_agent: str = "concert-discovery-poc/0.1 (https://github.com/)"
+    travel: list[Place] = field(default_factory=list)
+    user_agent: str = DEFAULT_USER_AGENT
 
 
 def load_config(
@@ -71,7 +80,22 @@ def load_config(
         lon=float(h["lon"]),
         label=h.get("label", "home"),
         timezone=h.get("timezone", "UTC"),
+        radius_km=_optional_float(h.get("radius_km")),
     )
+
+    travel: list[Place] = []
+    for index, place in enumerate(data.get("travel", []), start=1):
+        if "lat" not in place or "lon" not in place:
+            raise ValueError(f"{path}: [[travel]] #{index} needs lat and lon")
+        travel.append(
+            Place(
+                lat=float(place["lat"]),
+                lon=float(place["lon"]),
+                label=place.get("label", f"travel {index}"),
+                timezone=place.get("timezone", home.timezone),
+                radius_km=_optional_float(place.get("radius_km")),
+            )
+        )
 
     s = data.get("search", {})
     search = Search(
@@ -89,12 +113,18 @@ def load_config(
         search=search,
         provider=provider or data.get("provider", {}).get("name", "ticketmaster"),
         artists_path=files.get("artists", "artists.txt"),
+        venues_path=files.get("venues", "venues.txt"),
         out_dir=files.get("out_dir", "out"),
         cache_dir=files.get("cache_dir", "cache"),
         fixtures_path=files.get("fixtures", "fixtures/events.json"),
-        user_agent=data.get("http", {}).get("user_agent", Config.user_agent),
+        travel=travel,
+        user_agent=data.get("http", {}).get("user_agent", DEFAULT_USER_AGENT),
     )
     return cfg
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else float(value)
 
 
 def ticketmaster_key() -> str | None:

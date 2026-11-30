@@ -51,6 +51,24 @@ class TestRender(unittest.TestCase):
         self.assertIn("SUMMARY:Big Thief", ics)
         self.assertIn("DTSTART:", ics)
 
+    def test_date_only_event_renders_tba_and_all_day_ics(self) -> None:
+        cfg = make_cfg()
+        event = Event(
+            artist="Raynes",
+            event_name="Raynes",
+            start=NOW,
+            venue="Crafthouse",
+            latitude=40.4271,
+            longitude=-80.0564,
+            source="feeds",
+            time_known=False,
+        )
+        md = render_markdown([event], cfg, now=NOW, provider="feeds")
+        self.assertIn("time TBA", md)
+        ics = render_ics([event], cfg, now=NOW)
+        self.assertIn("DTSTART;VALUE=DATE:20260101", ics)
+        self.assertIn("DTEND;VALUE=DATE:20260102", ics)
+
     def test_empty_markdown(self) -> None:
         md = render_markdown([], make_cfg(), now=NOW, provider="fixture")
         self.assertIn("No upcoming shows", md)

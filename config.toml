@@ -22,12 +22,25 @@ timezone = "America/New_York"
 radius_km = 100
 window_days = 120
 
+# Nearby cities worth travelling to. Each entry gets its own radius (falls
+# back to [search] radius_km). Add them in config.local.toml to keep real
+# locations out of git, e.g.:
+#
+#   [[travel]]
+#   lat = 41.4993
+#   lon = -81.6944
+#   label = "Cleveland, OH"
+#   radius_km = 60
+
 [provider]
-# "ticketmaster" (live, needs TICKETMASTER_API_KEY) or "fixture" (offline demo)
-name = "ticketmaster"
+# Comma-separated sources: "feeds" (venue calendars, needs venues.txt),
+# "ticketmaster" (company/partner-gated; needs TICKETMASTER_API_KEY),
+# "fixture" (offline demo).
+name = "feeds"
 
 [files]
 artists = "artists.txt"
+venues = "venues.txt"
 out_dir = "out"
 cache_dir = "cache"
 fixtures = "fixtures/events.json"

@@ -21,6 +21,10 @@ class Event:
     longitude: float | None = None
     url: str | None = None
     source: str = ""
+    time_known: bool = True
+    # Set by select_events: nearest qualifying home/travel place.
+    near_label: str | None = None
+    near_km: float | None = None
 
     @property
     def location_known(self) -> bool:

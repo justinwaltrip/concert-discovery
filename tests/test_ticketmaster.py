@@ -25,6 +25,11 @@ SAMPLE = {
                 },
             },
             {
+                "name": "Taylor Swift Tribute Night",
+                "dates": {"start": {"localDate": "2026-12-07"}},
+                "_embedded": {"attractions": [{"name": "Phoebe Bridgers"}], "venues": []},
+            },
+            {
                 "name": "Unrelated Festival",
                 "dates": {"start": {"localDate": "2026-12-07"}},
                 "_embedded": {"attractions": [{"name": "Some Other Band"}], "venues": []},
@@ -44,6 +49,20 @@ class TestTicketmasterParse(unittest.TestCase):
         self.assertEqual(event.latitude, 40.7195)
         self.assertEqual(event.source, "ticketmaster")
         self.assertIsNotNone(event.start.tzinfo)
+
+    def test_drops_tribute_event_names(self) -> None:
+        tribute = {
+            "_embedded": {
+                "events": [
+                    {
+                        "name": "Phoebe Bridgers Tribute Night",
+                        "dates": {"start": {"localDate": "2026-12-07"}},
+                        "_embedded": {"attractions": [{"name": "Phoebe Bridgers"}], "venues": []},
+                    }
+                ]
+            }
+        }
+        self.assertEqual(parse_events(tribute, "Phoebe Bridgers"), [])
 
     def test_empty_payload(self) -> None:
         self.assertEqual(parse_events({}, "X"), [])

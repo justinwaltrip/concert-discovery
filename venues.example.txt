@@ -1,0 +1,25 @@
+# Venue watchlist. Copy to `venues.txt` (gitignored) and edit.
+#
+# Format: name | adapter | url [| lat,lon]
+#   wp-posts       WordPress REST posts, title "Artist ∙ Date"
+#   promowest      PromoWest JSON API (Stage AE; Columbus rooms)
+#   jsonld-listing a listing page linking to event pages with JSON-LD
+#   jsonld-sitemap an XML sitemap of event pages with JSON-LD
+#   lat,lon        optional but recommended; without coordinates the radius
+#                  filter cannot place the show.
+#
+# Verified 2026-11-30. Keep this template tracked; real coordinates live in
+# the gitignored venues.txt.
+
+# Pittsburgh
+Crafthouse Stage & Grill | wp-posts | https://www.crafthousepgh.com | 40.4271,-80.0564
+Stage AE | promowest | https://promowestlive.com/api/events?venue=stage-ae | 40.4461,-80.0123
+Thunderbird Cafe & Music Hall | jsonld-listing | https://thunderbirdmusichall.com/ | 40.4694,-79.9615
+Spirit | jsonld-sitemap | https://www.spiritpgh.com/sitemap.xml | 40.4788,-79.9564
+Preserving Underground | jsonld-sitemap | https://www.preservingconcerts.com/sitemap.xml | 40.5683,-79.7662
+Mr. Smalls | mrsmalls | https://mrsmalls.com | 40.4809,-79.9723
+
+# Columbus (travel city; enable [[travel]] in config.local.toml)
+Newport Music Hall | promowest | https://promowestlive.com/api/events?venue=newport-music-hall | 39.9975,-83.0071
+A&R Music Bar | promowest | https://promowestlive.com/api/events?venue=a-and-r-music-bar | 39.9695,-83.0100
+The Basement | promowest | https://promowestlive.com/api/events?venue=the-basement | 39.9695,-83.0100

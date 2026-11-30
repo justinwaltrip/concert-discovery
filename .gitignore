@@ -6,5 +6,6 @@ out/
 cache/
 config.local.toml
 artists.txt
+venues.txt
 fixtures/*.local.json
 .DS_Store

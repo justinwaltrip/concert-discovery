@@ -40,6 +40,21 @@ def get_json(
     limiter: _RateLimiter | None = None,
     timeout: float = 30.0,
 ) -> Any:
+    return json.loads(
+        get_text(
+            base_url, params, headers=headers, limiter=limiter, timeout=timeout
+        )
+    )
+
+
+def get_text(
+    base_url: str,
+    params: dict[str, Any] | None = None,
+    *,
+    headers: dict[str, str] | None = None,
+    limiter: _RateLimiter | None = None,
+    timeout: float = 30.0,
+) -> str:
     url = base_url
     if params:
         url = f"{base_url}?{urllib.parse.urlencode(params)}"
@@ -49,7 +64,7 @@ def get_json(
     req = urllib.request.Request(url, headers=headers or {})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:  # pragma: no cover - network path
         body = ""
         try:

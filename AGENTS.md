@@ -20,13 +20,13 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 ## Hard constraints
 
 - **No account automation.** Never automate against Marissa's or Justin's Tidal account. Manual export only. An artist tracker may be edited by hand.
-- **FOSS-first.** Prefer FOSS, actively maintained components. The data backbone stays FOSS (MusicBrainz); the concert source (Ticketmaster) is closed + key-gated.
+- **FOSS-first.** Prefer FOSS, actively maintained components. The data backbone stays FOSS (MusicBrainz); concert data comes primarily from venue/promoter calendars. Ticketmaster is optional and now company/partner-gated.
 - **Don't build on dead APIs.** Songkick, Bandsintown (403 keyless), SeatGeek (403 keyless), and setlist.fm for *upcoming* (API has only past setlists) are dead/unsuitable — verified 2026-11-29.
 - **Secrets stay out of the repo.** API keys (`TICKETMASTER_API_KEY`, etc.) go in env vars / a gitignored file, never committed or logged.
 
 ## Architecture
 
-`artists.txt → MusicBrainz (name → MBID, cached) → Ticketmaster (upcoming events) → radius + window filter → Markdown digest + .ics`
+`artists.txt → MusicBrainz (name → MBID, cached) → ticketmaster and/or feeds providers → radius + window filter (home + travel cities) → Markdown digest + .ics`
 
 - Artist list: hand-curated, sectioned text file (`artists.txt`, gitignored; start from `artists.example.txt`) shared by Justin + Marissa. Personal fixtures live in gitignored `fixtures/events.local.json`, merged over the tracked demo data.
 - Optional: Sone's MCP `get_favorite_artists` (Justin's Tidal) only to populate the list.
@@ -36,6 +36,11 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
   (`sone-container/`, `make sone` → MCP on 5577, VNC on 5900). It has no headless mode: the MCP server
   starts inside the GUI process after a Tidal login. See README's "Running Sone on macOS".
 
+- Providers compose: `--provider ticketmaster,feeds` (config `[provider] name`). `feeds` reads the
+  gitignored `venues.txt` watchlist (`.example` tracked) with `wp-posts`, `promowest`,
+  `jsonld-listing`, `jsonld-sitemap`, and `mrsmalls` adapters. JSON-LD pages are cached under `cache/feeds/`.
+- Nearby-city travel lives in `[[travel]]` tables (gitignored `config.local.toml`); an event is kept
+  within any place's radius.
 - Tests use `unittest`; the offline `fixture` provider keeps `--demo` runnable with no key.
 
 ## Before writing code

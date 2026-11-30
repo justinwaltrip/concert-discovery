@@ -8,18 +8,19 @@ Research notes: finding a FOSS way to get "concerts near me for artists me + Mar
 
 ## TL;DR
 
-No off-the-shelf FOSS app does this. It's a ~glue-code build: a hand-curated artist list, a FOSS MusicBrainz backbone, and one closed concert source (Ticketmaster), with an optional FOSS Tidal bridge to make the artist list easy to maintain. Everything below is current as of today.
+No off-the-shelf FOSS app does this. It's a ~glue-code build: a hand-curated artist list, a FOSS MusicBrainz backbone, and **venue/promoter calendars** as the concert source, with an optional FOSS Tidal bridge to make the artist list easy to maintain. Ticketmaster is kept as an optional source but is now company/partner-gated, so it is no longer the default. Everything below is current as of today.
 
 ## POC (built 2026-11-29)
 
 Stdlib-only Python (no third-party deps). Pipeline:
 
-`artists.txt → MusicBrainz (name → MBID, cached) → Ticketmaster (upcoming events) → radius + window filter → Markdown digest + .ics`
+`artists.txt → MusicBrainz (name → MBID, cached) → providers (Ticketmaster and/or venue feeds) → radius + window filter (home + travel cities) → Markdown digest + .ics`
 
 ```sh
 make test                              # unit tests
 make demo                              # offline fixtures, no API key
-TICKETMASTER_API_KEY=... make run      # live
+make run                               # live venue calendars (needs venues.txt)
+TICKETMASTER_API_KEY=... python3 -m concert_discovery --provider ticketmaster,feeds   # + TM
 ```
 
 Outputs land in `out/`: `digest-YYYY-MM-DD.md` and `concerts.ics`.
@@ -35,9 +36,57 @@ SONE_MCP_URL=... python3 -m concert_discovery --sync-sone --demo
 Sone is Linux-only, so on macOS the client talks to it inside Docker: `make sone` (details under
 "Running Sone on macOS" below).
 
-Layout: `concert_discovery/` (package), `artists.example.txt` (tracked template; copy to `artists.txt` — gitignored — and edit), `config.toml` (home + radius + window), `fixtures/events.json` (generic demo data, dates relative to today) plus optional gitignored `fixtures/events.local.json` for personal events (merged over the demo set), `tests/`.
+Layout: `concert_discovery/` (package), `artists.example.txt` (tracked template; copy to `artists.txt` — gitignored — and edit), `venues.example.txt` (tracked venue-watchlist template; copy to `venues.txt` — gitignored), `config.toml` (home + travel cities + radius + window), `fixtures/events.json` (generic demo data, dates relative to today) plus optional gitignored `fixtures/events.local.json` for personal events (merged over the demo set), `tests/`.
 
-Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried). Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
+Caveats: venue feeds are public web pages (no key) but site-specific adapters that can change without notice; each calendar is fetched once per run and matched locally. Ticketmaster is now company/partner-gated (free self-serve developer accounts are no longer available), so it is optional and skipped with a warning when no key is set. Finding no shows is normal for a pop-heavy list: these rooms book indie/rock acts, while arena tours live behind Ticketmaster/AXS. MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried); feeds-only runs skip MBID lookups entirely (they are only needed for Ticketmaster's keyword search), so a normal run takes seconds. Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
+
+## Venue feeds (built 2026-11-30)
+
+Ticketmaster misses Etix/AXS rooms, so `--provider feeds` pulls venue calendars
+directly and matches line-ups locally. This is what catches **Raynes @
+Crafthouse, Pittsburgh 2027-02-20** (Etix), and Stage AE's AXS dates.
+
+`venues.txt` (gitignored; start from `venues.example.txt`) is pipe-separated:
+
+```text
+name | adapter | url [| lat,lon]
+```
+
+| Adapter | Site shape | Venues verified |
+|---|---|---|
+| `wp-posts` | WordPress REST: `/wp-json/wp/v2/posts`, titles `Artist ∙ Date` | Crafthouse (71 posts, includes Raynes) |
+| `promowest` | JSON: `/api/events?venue=...`, `headline` + `date`/`time_show`/`tickets_url` | Stage AE, Newport Music Hall, A&R Music Bar, The Basement (AXS/Etix) |
+| `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD | Thunderbird Cafe & Music Hall (Etix) |
+| `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk | Spirit (date-prefixed URLs), Preserving Underground (Wix) |
+| `mrsmalls` | WordPress microdata on the per-room listing pages | Mr. Smalls Theatre/Funhouse/Cafe/Sanctuary (Ticketmaster-ticketed) |
+
+The built-in watchlist currently pulls 366 events across 9 rooms in
+Pittsburgh + Columbus. Coordinates are optional but needed for the radius
+filter. Crafthouse titles carry no show time, so those events render as
+"time TBA" and become all-day `.ics` entries (20:00 is used only for
+sorting/windowing). JSON-LD pages are cached under `cache/feeds/` for a week,
+so Preserving's ~150 event pages are only fetched on the first run.
+Providers compose: `name = "feeds,ticketmaster"` in `config.toml` (or
+`--provider feeds,ticketmaster`); Ticketmaster is skipped if no key is set.
+
+Still open: Club Cafe (Squarespace text blocks, no structured event data) and
+Bottlerocket (Wix site with no event sitemap).
+
+## Travel cities
+
+Any number of nearby cities can widen the search without letting the home
+radius creep. Add them to gitignored `config.local.toml`:
+
+```toml
+[[travel]]
+lat = 39.9612
+lon = -82.9988
+label = "Columbus, OH"
+radius_km = 30          # optional; defaults to [search] radius_km
+```
+
+An event is kept when it is within *any* place's radius; the digest shows the
+closest qualifying place (`90 km from Cleveland, OH`).
 
 ## What's dead / don't build on this
 
@@ -45,6 +94,7 @@ Caveats: Ticketmaster is closed + key-gated (free for non-commercial). MusicBrai
 - **Songkick API** — acquired by Suno (AI) late 2025. Public artist-events API + `Export2Excel` lost access. Every GitHub wrapper is archived/frozen (e.g. `songkickr` archived, `python-songkick` last push 2015). Do not use.
 - **Bandsintown API** — reportedly moved to **partner-only** access in 2025; the old free `app_id=codingbootcamp` trick likely no longer works. GitHub wrappers are dead (last pushes 2018–2019). Verify before betting on it.
 - **tidalapi** (any of the orgs) — 404 / 2021 / archived. Not a path.
+- **Ticketmaster Discovery API** — as of 2026-11-30 self-serve developer accounts now require a company/partner; keep it only if you already have access. Venue feeds are the default instead.
 - **Concert Archives** (`concertarchives.org`) — has the data (e.g. Raynes @ Crafthouse, 2027-02-20, plus the full 2027 tour) but **not usable as a provider**: no public API (`/data-requests` only offers paid/licensed exports), the `/terms-of-use` "Automated Access and Data Use" clause explicitly bans bots/scrapers that build a dataset or feed a competing/aggregator product, and scripted requests 403 (bot protection). It's unverified user-generated past-concert data with resale-only ticket links. **Legit use:** manually read a band's upcoming list to *seed* `venues.txt` — not in the pipeline.
 
 ## The Tidal bridge (only if you want Tidal auto-pull on *your* machine)
@@ -93,7 +143,7 @@ end-to-end on macOS: `--sone-print` returned 70 favorite artists.
 ## Concert source (verified 2026-11-29)
 
 - **setlist.fm API** — **cannot provide upcoming concerts.** Its API exposes only past setlists (`/artist/{mbid}/setlists`), artists, cities, and songs; there is no events/upcoming endpoint. It also needs a key (401/403 keyless). Rule it out for discovery; keep as possible "what did they play last time" enrichment later.
-- **Ticketmaster Discovery API** — **chosen for the POC.** Free key, global, per-artist keyword search, venue lat/lon, ticket URLs. Closed + key-gated, but the only dependable "upcoming + city/coords" source verified today. Free for non-commercial use.
+- **Ticketmaster Discovery API** — formerly the POC source; now **company/partner-gated**, so self-serve use is not available. Still supported via `TICKETMASTER_API_KEY` for anyone with access, and its per-artist search remains the best arena-tour coverage.
 - **Bandsintown** — `rest.bandsintown.com` returns **403** keyless (partner-only), confirmed today. Dead for us.
 - **SeatGeek** — 403 keyless (needs client_id). Dead for us.
 - **MusicBrainz** — keyless and working; use as the name → MBID resolver / canonicalizer.
@@ -112,7 +162,10 @@ end-to-end on macOS: `--sone-print` returned 70 favorite artists.
 - [x] Home location + radius — set in gitignored `config.local.toml` (kept out of git); radius in `config.toml`/local
 - [x] Output — Markdown digest + `.ics` (both implemented; Obsidian note / RSS still possible)
 - [x] Artist list — hand-curated `artists.txt` (Sone MCP remains an optional auto-fill for Justin's half)
+- [x] Etix/indie coverage — venue feed provider with `wp-posts`, `promowest`, `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`; Club Cafe/Bottlerocket still open
+- [x] Travel — `[[travel]]` places in `config.local.toml` (Columbus enabled), per-place radius
 - [ ] Optional next: `launchd`/cron schedule, and consider `.ics` push vs. note-only
+- [ ] Matching aliases from MusicBrainz (e.g. `half alive` → `half·alive`) still unpulled
 
 ## Links
 

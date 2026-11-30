@@ -15,6 +15,8 @@ def _fmt_date(event: Event, cfg: Config) -> str:
 
 
 def _fmt_time(event: Event, cfg: Config) -> str:
+    if not event.time_known:
+        return "time TBA"
     local = event.start.astimezone(cfg.home.tz)
     return local.strftime("%H:%M")
 
@@ -30,9 +32,15 @@ def render_markdown(
     lines: list[str] = []
     lines.append(f"# Concerts near {cfg.home.label}")
     lines.append("")
+    reach = f" · within {cfg.search.radius_km:g} km"
+    if cfg.travel:
+        reach += " (home) or " + ", ".join(
+            f"{place.label} ({place.radius_km or cfg.search.radius_km:g} km)"
+            for place in cfg.travel
+        )
     lines.append(
         f"_{now.astimezone(cfg.home.tz):%Y-%m-%d} → {end.astimezone(cfg.home.tz):%Y-%m-%d}"
-        f" · within {cfg.search.radius_km:g} km · source: {provider}_"
+        f"{reach} · source: {provider}_"
     )
     lines.append("")
 
@@ -49,11 +57,13 @@ def render_markdown(
             lines.append("")
             current_day = day
 
-        distance = event.distance_km(cfg.home.point)
-        if distance is None:
-            dist = "distance unknown"
+        if event.near_km is None:
+            distance = event.distance_km(cfg.home.point)
+            dist = "distance unknown" if distance is None else f"{distance:.0f} km"
+        elif event.near_label and event.near_label != cfg.home.label:
+            dist = f"{event.near_km:.0f} km from {event.near_label}"
         else:
-            dist = f"{distance:.0f} km"
+            dist = f"{event.near_km:.0f} km"
 
         title = f"**{event.artist}**"
         if event.event_name and event.event_name.casefold() != event.artist.casefold():
@@ -86,13 +96,21 @@ def render_ics(events: list[Event], cfg: Config, *, now: datetime) -> str:
             f"{event.artist}|{event.start.isoformat()}|{event.venue}".encode()
         ).hexdigest()
         desc = event.url or event.event_name
+        if event.time_known:
+            dtstart = f"DTSTART:{start:%Y%m%dT%H%M%SZ}"
+            dtend = f"DTEND:{end:%Y%m%dT%H%M%SZ}"
+        else:
+            # Date-only sources: emit an all-day event rather than a made-up time.
+            local_day = event.start.astimezone(cfg.home.tz)
+            dtstart = f"DTSTART;VALUE=DATE:{local_day:%Y%m%d}"
+            dtend = f"DTEND;VALUE=DATE:{local_day + timedelta(days=1):%Y%m%d}"
         out.extend(
             [
                 "BEGIN:VEVENT",
                 f"UID:{uid}@concert-discovery",
                 f"DTSTAMP:{stamp}",
-                f"DTSTART:{start:%Y%m%dT%H%M%SZ}",
-                f"DTEND:{end:%Y%m%dT%H%M%SZ}",
+                dtstart,
+                dtend,
                 f"SUMMARY:{_ics_escape(event.artist)}",
                 f"LOCATION:{_ics_escape(event.place())}",
                 f"DESCRIPTION:{_ics_escape(desc)}",
