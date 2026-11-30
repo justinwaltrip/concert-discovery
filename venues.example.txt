@@ -1,38 +1,25 @@
-# Venue watchlist. Copy to `venues.txt` (gitignored) and edit.
+# Venue watchlist template. Copy to `venues.txt` (gitignored) and replace the
+# example rows with the rooms you actually follow.
 #
 # Format: name | adapter | url [| lat,lon]
 #   wp-posts       WordPress REST posts, title "Artist ∙ Date"
-#   promowest      PromoWest JSON API (Stage AE; Columbus rooms)
+#   promowest      PromoWest JSON API (rooms in the PromoWest/AXS network)
 #   jsonld-listing a listing page linking to event pages with JSON-LD
 #   jsonld-sitemap an XML sitemap of event pages with JSON-LD
+#   mrsmalls       WordPress microdata on the per-room listing pages
 #   tribe          The Events Calendar REST API (/wp-json/tribe/events/v1/events)
 #   squarespace    Squarespace collection JSON (<collection>?format=json)
 #   lat,lon        optional but recommended; without coordinates the radius
 #                  filter cannot place the show.
 #
-# Verified 2026-11-30. Keep this template tracked; real coordinates live in
-# the gitignored venues.txt.
+# Inspect a venue's site to pick the matching adapter. Real watchlists and
+# coordinates stay in the gitignored venues.txt.
 
-# Pittsburgh
-Crafthouse Stage & Grill | wp-posts | https://www.crafthousepgh.com | 40.4271,-80.0564
-Stage AE | promowest | https://promowestlive.com/api/events?venue=stage-ae | 40.4461,-80.0123
-Thunderbird Cafe & Music Hall | jsonld-listing | https://thunderbirdmusichall.com/shows/ | 40.4694,-79.9615
-Spirit | jsonld-sitemap | https://www.spiritpgh.com/sitemap.xml | 40.4788,-79.9564
-Preserving Underground | jsonld-sitemap | https://www.preservingconcerts.com/sitemap.xml | 40.5683,-79.7662
-Mr. Smalls | mrsmalls | https://mrsmalls.com | 40.4809,-79.9723
-
-# Columbus (travel city; enable [[travel]] in config.local.toml)
-Newport Music Hall | promowest | https://promowestlive.com/api/events?venue=newport-music-hall | 39.9975,-83.0071
-A&R Music Bar | promowest | https://promowestlive.com/api/events?venue=a-and-r-music-bar | 39.9695,-83.0100
-The Basement | promowest | https://promowestlive.com/api/events?venue=the-basement | 39.9695,-83.0100
-Kemba Live | promowest | https://promowestlive.com/api/events?venue=kemba-live | 39.9698,-83.0101
-Natalie's Grandview | tribe | https://nataliesgrandview.com/wp-json/tribe/events/v1/events | 39.9909,-83.0320
-
-# Cleveland (travel city)
-No Class | squarespace | https://www.noclasscle.com/events | 41.4826,-81.7656
-
-# Buffalo (travel city). The event sitemap is `sitemap_index.xml` (advertised
-# in robots.txt); `sitemap.xml` 301s to it and the `www.` host 404s.
-Buffalo Iron Works | jsonld-sitemap | https://buffaloironworks.com/sitemap_index.xml | 42.8745,-78.8747
-Nietzsche's | squarespace | https://www.nietzschesbuffalo.com/events-music | 42.8994,-78.8794
-Sportsmen's Tavern | tribe | https://sportsmensbuffalo.com/wp-json/tribe/events/v1/events | 42.9164,-78.8737
+# New York (placeholders — swap in the rooms you track)
+Example WordPress Venue | wp-posts | https://venue.example | 40.7128,-74.0060
+Example PromoWest Room | promowest | https://promowestlive.com/api/events?venue=example | 40.7128,-74.0060
+Example Listing Venue | jsonld-listing | https://venue.example/shows/ | 40.7128,-74.0060
+Example Sitemap Venue | jsonld-sitemap | https://venue.example/sitemap.xml | 40.7128,-74.0060
+Example Microdata Venue | mrsmalls | https://mrsmalls.com | 40.7128,-74.0060
+Example Calendar Venue | tribe | https://venue.example/wp-json/tribe/events/v1/events | 40.7128,-74.0060
+Example Squarespace Venue | squarespace | https://venue.example/events | 40.7128,-74.0060

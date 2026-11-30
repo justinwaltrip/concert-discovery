@@ -43,8 +43,8 @@ Caveats: venue feeds are public web pages (no key) but site-specific adapters th
 ## Venue feeds (built 2026-11-30)
 
 Ticketmaster misses Etix/AXS rooms, so `--provider feeds` pulls venue calendars
-directly and matches line-ups locally. This is what catches **Raynes @
-Crafthouse, Pittsburgh 2027-02-20** (Etix), and Stage AE's AXS dates.
+directly and matches line-ups locally. This catches shows at rooms that only
+publish to their own calendar, including date-only posts and PromoWest/AXS dates.
 
 `venues.txt` (gitignored; start from `venues.example.txt`) is pipe-separated:
 
@@ -52,40 +52,33 @@ Crafthouse, Pittsburgh 2027-02-20** (Etix), and Stage AE's AXS dates.
 name | adapter | url [| lat,lon]
 ```
 
-| Adapter | Site shape | Venues verified |
+| Adapter | Site shape | Notes |
 |---|---|---|
-| `wp-posts` | WordPress REST: `/wp-json/wp/v2/posts`, titles `Artist ∙ Date` | Crafthouse (71 posts, includes Raynes) |
-| `promowest` | JSON: `/api/events?venue=...`, `headline` + `date`/`time_show`/`tickets_url` | Stage AE, Newport Music Hall, A&R Music Bar, The Basement (AXS/Etix) |
-| `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD; follows `/page/N/` | Thunderbird Cafe & Music Hall (Etix) — point at `/shows/`, not the 20-event homepage widget |
-| `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk (sitemap-index children are followed) | Spirit (date-prefixed URLs), Preserving Underground (Wix), Buffalo Iron Works |
-| `mrsmalls` | WordPress microdata on the per-room listing pages | Mr. Smalls Theatre/Funhouse/Cafe/Sanctuary (Ticketmaster-ticketed) |
-| `tribe` | The Events Calendar REST: `/wp-json/tribe/events/v1/events`, `title` + `start_date`/`all_day`/`url` | Natalie's Grandview (Columbus), Sportsmen's Tavern (Buffalo) |
-| `squarespace` | Squarespace collection JSON: `<collection>?format=json`, `title` + `startDate` (epoch ms) + `fullUrl` | No Class (Cleveland), Nietzsche's (Buffalo) |
+| `wp-posts` | WordPress REST: `/wp-json/wp/v2/posts`, titles `Artist ∙ Date` | venue posts carry a date but often no show time |
+| `promowest` | JSON: `/api/events?venue=...`, `headline` + `date`/`time_show`/`tickets_url` | covers PromoWest/AXS rooms without an AXS client |
+| `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD; follows `/page/N/` | point at the full list, not a 20-event homepage widget |
+| `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk (sitemap-index children are followed) | handles date-prefixed event URLs |
+| `mrsmalls` | WordPress microdata on the per-room listing pages | multiple rooms per site |
+| `tribe` | The Events Calendar REST: `/wp-json/tribe/events/v1/events`, `title` + `start_date`/`all_day`/`url` | works on any Events Calendar site |
+| `squarespace` | Squarespace collection JSON: `<collection>?format=json`, `title` + `startDate` (epoch ms) + `fullUrl` | needs a structured events collection |
 
-Kemba Live (Columbus) is a PromoWest/AXS room, so the `promowest` adapter
-covers that AXS gap without an AXS-specific client.
-
-The tracked example watchlist pulls ~830 shows across 15 rooms in Pittsburgh,
-Columbus, Cleveland, and Buffalo. Coordinates are optional but needed for the radius
-filter. Crafthouse titles carry no show time, so those events render as
-"time TBA" and become all-day `.ics` entries (20:00 is used only for
-sorting/windowing). JSON-LD pages are cached under `cache/feeds/` for a week,
-so Preserving's ~150 event pages are only fetched on the first run.
-Providers compose: `name = "feeds,ticketmaster"` in `config.toml` (or
-`--provider feeds,ticketmaster`); Ticketmaster is skipped if no key is set.
+Coordinates are optional but needed for the radius filter. Date-only titles
+render as "time TBA" and become all-day `.ics` entries (20:00 is used only for
+sorting/windowing). JSON-LD pages are cached under `cache/feeds/` for a week, so
+large sitemaps are only fetched on the first run. Providers compose:
+`name = "feeds,ticketmaster"` in `config.toml` (or `--provider
+feeds,ticketmaster`); Ticketmaster is skipped if no key is set.
 
 `jsonld-listing` follows numbered `/page/N/` pagination and ignores `/page/N/`
-and `/feed/` as event URLs. Thunderbird is listed at `/shows/` (35 upcoming
-shows); its homepage only renders the next 20, which is why shows such as The
-Arcadian Wild (2027-03-09) were previously never fetched.
+and `/feed/` as event URLs.
 
 `jsonld-sitemap` needs the URL the site actually advertises (check
-`robots.txt`): Buffalo Iron Works lists `sitemap_index.xml`, while a guessed
-`sitemap.xml` 301s and the `www.` host 404s. A 404 on a single retired event
-page is skipped rather than dropping the whole venue.
+`robots.txt`); a guessed `sitemap.xml` may redirect and the `www.` host may
+404. A 404 on a single retired event page is skipped rather than dropping the
+whole venue.
 
-Still open: Club Cafe (Squarespace text blocks, no structured event data) and
-Bottlerocket (Wix site with no event sitemap).
+Still open: Squarespace venues whose calendars are text blocks rather than a
+structured collection, and Wix sites with no event sitemap.
 
 ## Travel cities
 
@@ -94,14 +87,14 @@ radius creep. Add them to gitignored `config.local.toml`:
 
 ```toml
 [[travel]]
-lat = 39.9612
-lon = -82.9988
-label = "Columbus, OH"
+lat = 39.9526
+lon = -75.1652
+label = "Philadelphia, PA"
 radius_km = 30          # optional; defaults to [search] radius_km
 ```
 
 An event is kept when it is within *any* place's radius; the digest shows the
-closest qualifying place (`90 km from Cleveland, OH`).
+closest qualifying place (`90 km from Philadelphia, PA`).
 
 ## What's dead / don't build on this
 
@@ -110,7 +103,7 @@ closest qualifying place (`90 km from Cleveland, OH`).
 - **Bandsintown API** — reportedly moved to **partner-only** access in 2025; the old free `app_id=codingbootcamp` trick likely no longer works. GitHub wrappers are dead (last pushes 2018–2019). Verify before betting on it.
 - **tidalapi** (any of the orgs) — 404 / 2021 / archived. Not a path.
 - **Ticketmaster Discovery API** — as of 2026-11-30 self-serve developer accounts now require a company/partner; keep it only if you already have access. Venue feeds are the default instead.
-- **Concert Archives** (`concertarchives.org`) — has the data (e.g. Raynes @ Crafthouse, 2027-02-20, plus the full 2027 tour) but **not usable as a provider**: no public API (`/data-requests` only offers paid/licensed exports), the `/terms-of-use` "Automated Access and Data Use" clause explicitly bans bots/scrapers that build a dataset or feed a competing/aggregator product, and scripted requests 403 (bot protection). It's unverified user-generated past-concert data with resale-only ticket links. **Legit use:** manually read a band's upcoming list to *seed* `venues.txt` — not in the pipeline.
+- **Concert Archives** (`concertarchives.org`) — has the data (e.g. a band's full 2027 tour) but **not usable as a provider**: no public API (`/data-requests` only offers paid/licensed exports), the `/terms-of-use` "Automated Access and Data Use" clause explicitly bans bots/scrapers that build a dataset or feed a competing/aggregator product, and scripted requests 403 (bot protection). It's unverified user-generated past-concert data with resale-only ticket links. **Legit use:** manually read a band's upcoming list to *seed* `venues.txt` — not in the pipeline.
 
 ## The Tidal bridge (only if you want Tidal auto-pull on *your* machine)
 
@@ -177,8 +170,8 @@ end-to-end on macOS: `--sone-print` returned 70 favorite artists.
 - [x] Home location + radius — set in gitignored `config.local.toml` (kept out of git); radius in `config.toml`/local
 - [x] Output — Markdown digest + `.ics` (both implemented; Obsidian note / RSS still possible)
 - [x] Artist list — hand-curated `artists.txt` (Sone MCP remains an optional auto-fill for Justin's half)
-- [x] Etix/indie coverage — venue feed provider with `wp-posts`, `promowest`, `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`; Club Cafe/Bottlerocket still open
-- [x] Travel — `[[travel]]` places in `config.local.toml` (Columbus enabled), per-place radius
+- [x] Etix/indie coverage — venue feed provider with `wp-posts`, `promowest`, `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`; Squarespace/Wix rooms without structured event data still open
+- [x] Travel — `[[travel]]` places in `config.local.toml` (a nearby city enabled), per-place radius
 - [ ] Optional next: `launchd`/cron schedule, and consider `.ics` push vs. note-only
 - [ ] Matching aliases from MusicBrainz (e.g. `half alive` → `half·alive`) still unpulled
 

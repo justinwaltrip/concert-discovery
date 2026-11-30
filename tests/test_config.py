@@ -20,9 +20,9 @@ window_days = 120
 
 LOCAL = """
 [home]
-lat = 40.4406
-lon = -79.9959
-label = "Pittsburgh, PA"
+lat = 40.7128
+lon = -74.0060
+label = "New York, NY"
 """
 
 
@@ -30,21 +30,21 @@ class TestTravel(unittest.TestCase):
     def test_parses_travel_places_with_radius_fallback(self) -> None:
         text = BASE + """
 [[travel]]
-lat = 41.4993
-lon = -81.6944
-label = "Cleveland, OH"
+lat = 39.9526
+lon = -75.1652
+label = "Philadelphia, PA"
 radius_km = 60
 
 [[travel]]
-lat = 40.2732
-lon = -76.8867
-label = "Harrisburg, PA"
+lat = 42.6526
+lon = -73.7562
+label = "Albany, NY"
 """
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
             path.write_text(text, encoding="utf-8")
             cfg = load_config(str(path))
-        self.assertEqual([p.label for p in cfg.travel], ["Cleveland, OH", "Harrisburg, PA"])
+        self.assertEqual([p.label for p in cfg.travel], ["Philadelphia, PA", "Albany, NY"])
         self.assertEqual(cfg.travel[0].radius_km, 60)
         self.assertIsNone(cfg.travel[1].radius_km)
         self.assertEqual(cfg.travel[1].timezone, "America/New_York")
@@ -66,9 +66,9 @@ class TestLocalOverride(unittest.TestCase):
             (Path(tmp) / "config.local.toml").write_text(LOCAL, encoding="utf-8")
 
             cfg = load_config(str(base))
-            self.assertEqual(cfg.home.label, "Pittsburgh, PA")
+            self.assertEqual(cfg.home.label, "New York, NY")
             self.assertIn("concert-discovery", cfg.user_agent)
-            self.assertAlmostEqual(cfg.home.lat, 40.4406)
+            self.assertAlmostEqual(cfg.home.lat, 40.7128)
             # untouched keys survive the merge
             self.assertEqual(cfg.search.radius_km, 100)
 

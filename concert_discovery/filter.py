@@ -24,7 +24,7 @@ def select_events(
 
     An event is kept when it is inside the radius of *any* place. Each kept
     event records the closest qualifying place so the digest can say
-    "90 km from Cleveland".
+    "90 km from Philadelphia".
     """
     horizon = now + timedelta(days=window_days)
     places = _places(home, radius_km, travel)

@@ -27,9 +27,9 @@ window_days = 120
 # locations out of git, e.g.:
 #
 #   [[travel]]
-#   lat = 41.4993
-#   lon = -81.6944
-#   label = "Cleveland, OH"
+#   lat = 39.9526
+#   lon = -75.1652
+#   label = "Philadelphia, PA"
 #   radius_km = 60
 
 [provider]

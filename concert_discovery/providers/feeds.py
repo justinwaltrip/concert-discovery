@@ -6,21 +6,17 @@ and matches line-ups locally against the tracked artist list.
 
 Supported site shapes (verified 2026-11-30):
 
-- ``wp-posts``      — WordPress REST posts, title ``Artist ∙ Date``
-  (Crafthouse Stage & Grill).
+- ``wp-posts``      — WordPress REST posts, title ``Artist ∙ Date``.
 - ``promowest``     — PromoWest JSON API, ``headline`` + ``date``/``time_show``
-  (Stage AE, Newport Music Hall, A&R Music Bar, The Basement).
+  (rooms across the PromoWest/AXS network).
 - ``jsonld-listing``— a listing page linking to event pages, each with
-  ``schema.org`` JSON-LD. Follows ``/page/N/`` pagination (Thunderbird Cafe
-  & Music Hall; point it at ``/shows/``, not the 20-event homepage widget).
-- ``jsonld-sitemap``— an XML sitemap listing event pages with JSON-LD
-  (Spirit, Preserving Underground). Pages are cached so repeat runs are cheap.
-- ``mrsmalls``     — WordPress microdata on the per-room listing pages
-  (Mr. Smalls Theatre / Funhouse / Cafe / Sanctuary).
-- ``tribe``        — The Events Calendar REST API, ``/wp-json/tribe/events/v1/events``
-  (Natalie's Grandview, Sportsmen's Tavern).
-- ``squarespace``  — Squarespace collection JSON, ``<collection>?format=json``
-  (No Class, Nietzsche's).
+  ``schema.org`` JSON-LD. Follows ``/page/N/`` pagination; point it at the full
+  list, not a 20-event homepage widget.
+- ``jsonld-sitemap``— an XML sitemap listing event pages with JSON-LD. Pages
+  are cached so repeat runs are cheap.
+- ``mrsmalls``     — WordPress microdata on the per-room listing pages.
+- ``tribe``        — The Events Calendar REST API, ``/wp-json/tribe/events/v1/events``.
+- ``squarespace``  — Squarespace collection JSON, ``<collection>?format=json``.
 """
 
 from __future__ import annotations
@@ -390,7 +386,7 @@ def _parse_ms_date(value: str, tz: tzinfo) -> datetime | None:
 def _jsonld_listing(venue: Venue, ctx: _Context) -> list[Show]:
     text = ctx.get_text(venue.url)
     links = _event_links(text, venue.url)
-    # Some listings (Thunderbird) paginate ``/shows/page/N/``. Follow the
+    # Some listings paginate ``/shows/page/N/``. Follow the
     # numbered pages while they keep adding new event links.
     for page_url in _pagination_links(text, venue.url)[:20]:
         if len(links) >= ctx.max_pages:
@@ -438,7 +434,7 @@ def _event_links(text: str, base: str) -> list[str]:
 def _jsonld_sitemap(venue: Venue, ctx: _Context) -> list[Show]:
     today = ctx.now.date()
     entries = _sitemap_entries(venue.url, ctx)
-    # Some calendars (Spirit) publish every show at a dated URL and also keep
+    # Some calendars publish every show at a dated URL and also keep
     # undated slugs for old events. If dated URLs exist, trust only those and
     # skip the archive rather than following stale lastmod stamps.
     dated_sitemap = any(_date_in_path(loc) is not None for loc, _ in entries)
@@ -579,7 +575,7 @@ def _parse_iso(value: Any, tz: tzinfo) -> tuple[datetime, bool] | None:
 
 
 def _clean_title(title: str, venue: Venue) -> str:
-    """Drop site suffixes like ``Christmas on the Moon — Spirit``."""
+    """Drop site suffixes like ``Show Name — Venue``."""
     for sep in (" — ", " – ", " | "):
         if sep not in title:
             continue

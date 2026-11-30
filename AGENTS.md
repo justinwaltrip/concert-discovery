@@ -48,3 +48,5 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 ## Before writing code
 
 Check the "Open decisions" in `README.md`. Real home location lives in gitignored `config.local.toml` (deep-merged over `config.toml`) — never commit a real location; keep the tracked `[home]` a placeholder.
+
+**Examples are New York–based.** Tracked examples — venues, cities, coordinates, test fixtures, docs, and the `.example` templates — should read as a generic NYC setup. The real home metro and its venues belong only in gitignored local files (`config.local.toml`, `venues.txt`, `fixtures/*.local.json`), never in tracked code, tests, or docs.

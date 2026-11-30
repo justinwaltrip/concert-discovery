@@ -57,9 +57,9 @@ class TestRender(unittest.TestCase):
             artist="Raynes",
             event_name="Raynes",
             start=NOW,
-            venue="Crafthouse",
-            latitude=40.4271,
-            longitude=-80.0564,
+            venue="Bowery Ballroom",
+            latitude=40.7204,
+            longitude=-73.9936,
             source="feeds",
             time_known=False,
         )
