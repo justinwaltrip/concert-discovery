@@ -52,4 +52,6 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 
 Check the "Open decisions" in `README.md`. Real home location lives in gitignored `config.local.toml` (deep-merged over `config.toml`) — never commit a real location; keep the tracked `[home]` a placeholder.
 
+The gitignored local files (`venues.txt`, `artists.txt`, `config.local.toml`, `fixtures/events.local.json`) are persisted in the private repo `justinwaltrip/concert-discovery-local`, checked out as a sibling directory and symlinked in by `make link-local`. Never stage them here (even with `git add -f`).
+
 **Examples are New York–based.** Tracked examples — venues, cities, coordinates, test fixtures, docs, and the `.example` templates — should read as a generic NYC setup. The real home metro and its venues belong only in gitignored local files (`config.local.toml`, `venues.txt`, `fixtures/*.local.json`), never in tracked code, tests, or docs.

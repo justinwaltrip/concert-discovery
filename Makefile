@@ -1,4 +1,4 @@
-.PHONY: test demo run clean sone sone-stop sone-token
+.PHONY: test demo run clean link-local sone sone-stop sone-token
 
 test:
 	python3 -m unittest discover -s tests -v
@@ -12,6 +12,15 @@ run:
 
 clean:
 	rm -rf out cache
+
+# Symlink the private local-data checkout (sibling dir) into this tree.
+LOCAL_DATA ?= ../concert-discovery-local
+link-local:
+	@test -d "$(LOCAL_DATA)" || { echo "missing $(LOCAL_DATA); clone justinwaltrip/concert-discovery-local there"; exit 1; }
+	ln -sfn "$(LOCAL_DATA)/venues.txt" venues.txt
+	ln -sfn "$(LOCAL_DATA)/artists.txt" artists.txt
+	ln -sfn "$(LOCAL_DATA)/config.local.toml" config.local.toml
+	ln -sfn "../$(LOCAL_DATA)/fixtures/events.local.json" fixtures/events.local.json
 
 # Sone in Docker (macOS hosts). Linux-only app; the container runs the amd64
 # build under Xvfb, republishes MCP on 5577, and exposes VNC on 5900.
