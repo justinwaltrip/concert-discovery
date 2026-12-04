@@ -6,6 +6,8 @@
 #   promowest      PromoWest JSON API (rooms in the PromoWest/AXS network)
 #   jsonld-listing a listing page linking to event pages with JSON-LD
 #   jsonld-sitemap an XML sitemap of event pages with JSON-LD
+#   jsonld-rendered same, but rendered in headless Chrome (JS/bot-protected)
+#   calendar-rendered a rendered calendar of "Artist - Ddd, Month DD, YYYY" cards
 #   mrsmalls       WordPress microdata on the per-room listing pages
 #   tribe          The Events Calendar REST API (/wp-json/tribe/events/v1/events)
 #   squarespace    Squarespace collection JSON (<collection>?format=json)
@@ -20,6 +22,8 @@ Example WordPress Venue | wp-posts | https://venue.example | 40.7128,-74.0060
 Example PromoWest Room | promowest | https://promowestlive.com/api/events?venue=example | 40.7128,-74.0060
 Example Listing Venue | jsonld-listing | https://venue.example/shows/ | 40.7128,-74.0060
 Example Sitemap Venue | jsonld-sitemap | https://venue.example/sitemap.xml | 40.7128,-74.0060
+Example Rendered Listing | jsonld-rendered | https://venue.example/shows/ | 40.7128,-74.0060
+Example Rendered Calendar | calendar-rendered | https://venue.example/calendar | 40.7128,-74.0060
 Example Microdata Venue | mrsmalls | https://mrsmalls.com | 40.7128,-74.0060
 Example Calendar Venue | tribe | https://venue.example/wp-json/tribe/events/v1/events | 40.7128,-74.0060
 Example Squarespace Venue | squarespace | https://venue.example/events | 40.7128,-74.0060

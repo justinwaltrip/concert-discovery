@@ -478,3 +478,117 @@ class TestSquarespace(unittest.TestCase):
         events = provider.upcoming("Big Thief", START, END)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].event_name, "NYC Test Hall — Big Thief")
+
+
+RENDERED_LISTING = Venue(
+    "NYC Rendered Room",
+    "jsonld-rendered",
+    "https://venue.test/shows/",
+    40.7128,
+    -74.0060,
+)
+RENDERED_CALENDAR = Venue(
+    "NYC Calendar Room",
+    "calendar-rendered",
+    "https://venue.test/calendar",
+    40.7128,
+    -74.0060,
+)
+
+
+class TestJsonLdRendered(unittest.TestCase):
+    def test_parses_events_embedded_in_rendered_listing(self) -> None:
+        def fake_render(url):
+            self.assertEqual(url, "https://venue.test/shows/")
+            return ld_page("Big Thief", "2027-02-16T20:00:00-05:00", venue="NYC Rendered Room")
+
+        provider = FeedsProvider([RENDERED_LISTING], TZ, render=fake_render, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "NYC Rendered Room")
+
+    def test_follows_cross_host_ticket_links_but_not_ticketmaster(self) -> None:
+        listing = """
+        <a href="https://tickets.example.org/event/big-thief-abc">Big Thief</a>
+        <a href="https://www.ticketmaster.com/big-thief/event/123">TM</a>
+        """
+        calls = []
+
+        def fake_render(url):
+            calls.append(url)
+            if url == "https://venue.test/shows/":
+                return listing
+            return ld_page("Big Thief", "2027-02-16T20:00:00-05:00")
+
+        def fake_text(url):
+            calls.append(url)
+            return ld_page("Big Thief", "2027-02-16T20:00:00-05:00", venue="NYC Rendered Room")
+
+        provider = FeedsProvider(
+            [RENDERED_LISTING],
+            TZ,
+            render=fake_render,
+            fetch_text=fake_text,
+            now=START,
+            workers=1,
+        )
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertIn("https://tickets.example.org/event/big-thief-abc", calls)
+        self.assertFalse(any("ticketmaster.com" in c for c in calls))
+
+    def test_falls_back_to_rendering_event_page(self) -> None:
+        listing = '<a href="/events/big-thief/">Big Thief</a>'
+        calls = []
+
+        def fake_render(url):
+            calls.append(url)
+            if url == "https://venue.test/shows/":
+                return listing
+            return ld_page("Big Thief", "2027-02-16T20:00:00-05:00")
+
+        def fake_text(url):
+            calls.append(url)
+            return "<html>challenge</html>"
+
+        provider = FeedsProvider(
+            [RENDERED_LISTING],
+            TZ,
+            render=fake_render,
+            fetch_text=fake_text,
+            now=START,
+            workers=1,
+        )
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertIn("https://venue.test/events/big-thief/", calls)
+
+    def test_utc_suffix_date_is_tba(self) -> None:
+        def fake_render(url):
+            return ld_page("Big Thief", "2027-02-18UTC")
+
+        provider = FeedsProvider([RENDERED_LISTING], TZ, render=fake_render, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertFalse(events[0].time_known)
+        self.assertEqual(events[0].start.day, 18)
+
+
+class TestCalendarRendered(unittest.TestCase):
+    def test_parses_dated_anchor_cards(self) -> None:
+        calendar = """
+        <a href="https://venue.test/events/firehouse/" title="Firehouse - Thu, February 18, 2027">
+          <h3>Firehouse - Thu, February 18, 2027</h3>
+        </a>
+        <a href="https://venue.test/tickets/" title="Tickets">Tickets</a>
+        """
+
+        provider = FeedsProvider(
+            [RENDERED_CALENDAR], TZ, render=lambda url: calendar, now=START, workers=1
+        )
+        events = provider.upcoming("Firehouse", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "NYC Calendar Room")
+        self.assertFalse(events[0].time_known)
+        self.assertEqual(events[0].start.month, 2)
+        self.assertEqual(events[0].start.day, 18)

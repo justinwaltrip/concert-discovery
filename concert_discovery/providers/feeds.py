@@ -17,6 +17,12 @@ Supported site shapes (verified 2026-11-30):
 - ``mrsmalls``     — WordPress microdata on the per-room listing pages.
 - ``tribe``        — The Events Calendar REST API, ``/wp-json/tribe/events/v1/events``.
 - ``squarespace``  — Squarespace collection JSON, ``<collection>?format=json``.
+- ``jsonld-rendered`` — like ``jsonld-listing`` but the listing page (and any
+  event pages that don't serve JSON-LD directly) is rendered in headless
+  Chrome first. For JS-only sites and Cloudflare/Vercel bot challenges.
+- ``calendar-rendered`` — renders a calendar of ``<a title="Artist - Ddd,
+  Month DD, YYYY">`` cards, one pass per page. For sites whose listing already
+  carries the date but whose event pages are protected.
 """
 
 from __future__ import annotations
@@ -24,8 +30,12 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -59,6 +69,35 @@ _SITEMAP_RECENT_DAYS = 400
 _CACHE_TTL_SECONDS = 7 * 24 * 3600
 _CACHE_VERSION = 1
 _MRSMALLS_ROOMS = ("theatre", "funhouse", "cafe", "sanctuary", "offiste")
+_BROWSER_TIMEOUT_SECONDS = 90
+_BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+# Hosts that host event pages but hide the real lineup behind a gated API; never
+# follow these when a rendered listing links off-site.
+_BLOCKED_EVENT_HOSTS = (
+    "ticketmaster.com",
+    "ticketmaster.ca",
+    "axs.com",
+    "livenation.com",
+    "etix.com",
+    "ticketweb.com",
+    "stubhub.com",
+    "seatgeek.com",
+)
+_A_TAG = re.compile(r"<a\b[^>]*>", re.IGNORECASE)
+_ATTR_HREF = re.compile(r'\bhref=["\']([^"\']+)["\']', re.IGNORECASE)
+_ATTR_TITLE = re.compile(r'\btitle=["\'](.*?)["\']', re.IGNORECASE | re.DOTALL)
+_DATED_TITLE = re.compile(
+    r"^(?P<name>.+?)\s+[-\u2013\u2014]\s+"
+    r"(?P<day>[A-Z][a-z]+,\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4})$"
+)
+_DATED_TITLE_FORMATS = ("%A, %B %d, %Y", "%a, %B %d, %Y")
+
+
+class BrowserError(RuntimeError):
+    """Headless browser could not be found or failed to render a page."""
 _MS_EVENT = re.compile(
     r'itemprop="startDate"[^>]*content="([^"]+)".*?'
     r'href="(https://mrsmalls\.com/events/[^"]+)".*?'
@@ -76,6 +115,63 @@ class Show:
     time_known: bool = True
 
 
+def _find_browser() -> str | None:
+    override = os.environ.get("CONCERT_DISCOVERY_BROWSER")
+    if override:
+        return override
+    candidates = (
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "microsoft-edge",
+    )
+    for candidate in candidates:
+        if Path(candidate).exists() or shutil.which(candidate):
+            return candidate
+    return None
+
+
+def browser_render(url: str, *, timeout: float = _BROWSER_TIMEOUT_SECONDS) -> str:
+    """Render ``url`` in headless Chrome and return the post-JS DOM."""
+    exe = _find_browser()
+    if exe is None:
+        raise BrowserError(
+            "no headless browser found; set CONCERT_DISCOVERY_BROWSER to a "
+            "Chrome/Chromium binary"
+        )
+    with tempfile.TemporaryDirectory(prefix="concert-discovery-chrome-") as profile:
+        cmd = [
+            exe,
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-blink-features=AutomationControlled",
+            f"--user-agent={_BROWSER_USER_AGENT}",
+            f"--user-data-dir={profile}",
+            "--virtual-time-budget=45000",
+            "--run-all-compositor-stages-before-draw",
+            "--dump-dom",
+            url,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd, check=False, capture_output=True, text=True, timeout=timeout
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise BrowserError(f"browser render failed for {url}: {exc}") from exc
+    if proc.returncode != 0 or not proc.stdout.strip():
+        detail = (proc.stderr or "").strip().splitlines()
+        detail = detail[-1] if detail else f"exit {proc.returncode}"
+        raise BrowserError(f"browser render failed for {url}: {detail}")
+    return proc.stdout
+
+
 class FeedsProvider:
     name = "feeds"
 
@@ -86,6 +182,7 @@ class FeedsProvider:
         *,
         get: GetJson | None = None,
         fetch_text: GetText | None = None,
+        render: GetText | None = None,
         cache_dir: str | Path | None = None,
         user_agent: str = "concert-discovery-poc/0.1",
         min_interval: float = 0.25,
@@ -103,6 +200,7 @@ class FeedsProvider:
             or (lambda url, params: get_json(url, params, headers=headers, limiter=limiter)),
             get_text=fetch_text
             or (lambda url: get_text(url, headers={"User-Agent": user_agent})),
+            render=render or browser_render,
             cache=_Cache(cache_dir),
             max_pages=max_pages,
             workers=workers,
@@ -148,6 +246,8 @@ class FeedsProvider:
                 print(f"  feeds: {venue.name}: HTTP {exc.status}", file=sys.stderr)
             except (ValueError, KeyError, TypeError, ET.ParseError) as exc:
                 print(f"  feeds: {venue.name}: bad payload ({exc})", file=sys.stderr)
+            except BrowserError as exc:
+                print(f"  feeds: {venue.name}: {exc}", file=sys.stderr)
         self._shows = _dedupe(shows)
         return self._shows
 
@@ -158,6 +258,7 @@ class _Context:
     now: datetime
     get_json: GetJson
     get_text: GetText
+    render: GetText
     cache: _Cache
     max_pages: int
     workers: int
@@ -507,6 +608,103 @@ def _recent(lastmod: str | None, today: date) -> bool:
     return modified >= today - timedelta(days=_SITEMAP_RECENT_DAYS)
 
 
+def _jsonld_rendered(venue: Venue, ctx: _Context) -> list[Show]:
+    """Render a JS/bot-protected listing, then read its JSON-LD.
+
+    Some listings embed every event's JSON-LD in the rendered page (Roxian);
+    others only link to event pages (City Winery). For the latter, plain HTTP
+    is tried first and a rendered fetch is used only when it yields no events.
+    """
+    listing = ctx.render(venue.url)
+    shows = _shows_from_html(listing, venue, ctx.tz)
+    if shows:
+        return shows
+    return _shows_from_rendered_pages(venue, _rendered_event_links(listing, venue.url), ctx)
+
+
+def _shows_from_html(text: str, venue: Venue, tz: tzinfo) -> list[Show]:
+    return [s for node in _jsonld_nodes(text) if (s := _show_from_node(node, venue, tz))]
+
+
+def _rendered_event_links(text: str, base: str) -> list[str]:
+    netloc = urllib.parse.urlsplit(base).netloc
+    links: list[str] = []
+    for href in _HREF.findall(text):
+        url = urllib.parse.urljoin(base, html.unescape(href))
+        parts = urllib.parse.urlsplit(url)
+        if not _EVENT_PATH.search(parts.path) or _NON_EVENT_PATH.search(parts.path):
+            continue
+        if parts.netloc != netloc and not _cross_host_event(parts):
+            continue
+        clean = urllib.parse.urlunsplit(parts._replace(query="", fragment=""))
+        if clean.rstrip("/") != base.rstrip("/"):
+            links.append(clean)
+    return list(dict.fromkeys(links))
+
+
+def _cross_host_event(parts: urllib.parse.SplitResult) -> bool:
+    host = parts.netloc.casefold()
+    if any(host == blocked or host.endswith("." + blocked) for blocked in _BLOCKED_EVENT_HOSTS):
+        return False
+    return bool(re.match(r"/events?/[^/]+", parts.path, re.IGNORECASE))
+
+
+def _shows_from_rendered_pages(
+    venue: Venue, urls: Iterable[str], ctx: _Context
+) -> list[Show]:
+    shows: list[Show] = []
+    for url in list(dict.fromkeys(urls))[: ctx.max_pages]:
+        shows.extend(_shows_from_rendered_page(url, venue, ctx))
+    return shows
+
+
+def _shows_from_rendered_page(url: str, venue: Venue, ctx: _Context) -> list[Show]:
+    # Ticket hosts (e.g. City Winery -> vivenu) serve JSON-LD directly; skip
+    # the browser when a plain fetch already works.
+    try:
+        shows = ctx.shows_from_page(url, venue)
+    except HTTPError:
+        shows = []
+    if shows:
+        return shows
+    key = "browser:" + url
+    nodes = ctx.cache.get(key)
+    if nodes is None:
+        nodes = _jsonld_nodes(ctx.render(url))
+        ctx.cache.set(key, nodes)
+    return [s for node in nodes if (s := _show_from_node(node, venue, ctx.tz))]
+
+
+def _calendar_rendered(venue: Venue, ctx: _Context) -> list[Show]:
+    """Render a calendar listing whose cards carry ``Title - Ddd, Month DD, YYYY``."""
+    text = ctx.render(venue.url)
+    shows: list[Show] = []
+    for tag in _A_TAG.findall(text):
+        href = _ATTR_HREF.search(tag)
+        title = _ATTR_TITLE.search(tag)
+        if href is None or title is None:
+            continue
+        match = _DATED_TITLE.match(html.unescape(title.group(1)).strip())
+        if match is None:
+            continue
+        start = _parse_dated_title(match.group("day"), ctx.tz)
+        name = html.unescape(match.group("name")).strip()
+        if not name or start is None:
+            continue
+        url = urllib.parse.urljoin(venue.url, html.unescape(href.group(1)))
+        shows.append(Show(name, start, venue, url, time_known=False))
+    return _dedupe(shows)
+
+
+def _parse_dated_title(value: str, tz: tzinfo) -> datetime | None:
+    for fmt in _DATED_TITLE_FORMATS:
+        try:
+            return datetime.strptime(value, fmt).replace(hour=20, tzinfo=tz)
+        except ValueError:
+            continue
+    return None
+
+
 def _jsonld_nodes(text: str) -> list[dict]:
     nodes: list[dict] = []
     for block in _LD_JSON.findall(text):
@@ -562,7 +760,10 @@ def _offer_url(node: dict) -> str | None:
 def _parse_iso(value: Any, tz: tzinfo) -> tuple[datetime, bool] | None:
     if not value:
         return None
-    raw = str(value).strip().replace("Z", "+00:00")
+    raw = str(value).strip()
+    if raw.upper().endswith("UTC"):
+        raw = raw[:-3].strip()
+    raw = raw.replace("Z", "+00:00")
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError:
@@ -655,6 +856,8 @@ _ADAPTERS = {
     "promowest": _promowest,
     "jsonld-listing": _jsonld_listing,
     "jsonld-sitemap": _jsonld_sitemap,
+    "jsonld-rendered": _jsonld_rendered,
+    "calendar-rendered": _calendar_rendered,
     "mrsmalls": _mrsmalls,
     "tribe": _tribe,
     "squarespace": _squarespace,

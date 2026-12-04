@@ -58,6 +58,8 @@ name | adapter | url [| lat,lon]
 | `promowest` | JSON: `/api/events?venue=...`, `headline` + `date`/`time_show`/`tickets_url` | covers PromoWest/AXS rooms without an AXS client |
 | `jsonld-listing` | a listing page linking to event pages with `schema.org` JSON-LD; follows `/page/N/` | point at the full list, not a 20-event homepage widget |
 | `jsonld-sitemap` | XML sitemap of event pages with JSON-LD, cached on disk (sitemap-index children are followed) | handles date-prefixed event URLs |
+| `jsonld-rendered` | like `jsonld-listing`, but renders the listing in headless Chrome and falls back to rendering event pages that don't serve JSON-LD | for JS-only sites and Cloudflare/Vercel bot challenges |
+| `calendar-rendered` | renders a calendar of `<a title="Artist - Ddd, Month DD, YYYY">` cards in one pass | venue listing already carries the date; event pages are protected |
 | `mrsmalls` | WordPress microdata on the per-room listing pages | multiple rooms per site |
 | `tribe` | The Events Calendar REST: `/wp-json/tribe/events/v1/events`, `title` + `start_date`/`all_day`/`url` | works on any Events Calendar site |
 | `squarespace` | Squarespace collection JSON: `<collection>?format=json`, `title` + `startDate` (epoch ms) + `fullUrl` | needs a structured events collection |
@@ -76,6 +78,13 @@ and `/feed/` as event URLs.
 `robots.txt`); a guessed `sitemap.xml` may redirect and the `www.` host may
 404. A 404 on a single retired event page is skipped rather than dropping the
 whole venue.
+
+The two `*-rendered` adapters shell out to a local Chrome/Chromium
+(`CONCERT_DISCOVERY_BROWSER` overrides the auto-detected binary) because some
+calendars put a Vercel/Cloudflare JS challenge in front of the HTML. Rendering
+adds ~5 s per page on the first run; parsed JSON-LD is cached under
+`cache/feeds/` for a week. A missing browser logs a per-venue error and the
+rest of the run continues. No Python dependency is added.
 
 Still open: Squarespace venues whose calendars are text blocks rather than a
 structured collection, and Wix sites with no event sitemap.

@@ -20,6 +20,8 @@ ADAPTERS = (
     "promowest",
     "jsonld-listing",
     "jsonld-sitemap",
+    "jsonld-rendered",
+    "calendar-rendered",
     "mrsmalls",
     "tribe",
     "squarespace",
