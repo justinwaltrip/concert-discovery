@@ -323,6 +323,17 @@ class TestJsonLdListing(unittest.TestCase):
 
 
 class TestCache(unittest.TestCase):
+    def _sitemap_provider(self, tmp, fake_text, **kwargs):
+        return FeedsProvider(
+            [SITEMAP_VENUE],
+            TZ,
+            fetch_text=fake_text,
+            cache_dir=tmp,
+            now=START,
+            workers=1,
+            **kwargs,
+        )
+
     def test_second_run_uses_cached_pages(self) -> None:
         calls = []
 
@@ -333,17 +344,85 @@ class TestCache(unittest.TestCase):
             return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
 
         with tempfile.TemporaryDirectory() as tmp:
+            first = self._sitemap_provider(tmp, fake_text)
+            self.assertEqual(len(first.upcoming("Big Thief", START, END)), 1)
+            before = len(calls)
+            second = self._sitemap_provider(tmp, fake_text)
+            self.assertEqual(len(second.upcoming("Big Thief", START, END)), 1)
+            # The sitemap and the event page both come from the response cache.
+            self.assertEqual(len(calls) - before, 0)
+
+    def test_refresh_bypasses_cached_responses(self) -> None:
+        calls = []
+
+        def fake_text(url):
+            calls.append(url)
+            if url.endswith("sitemap.xml"):
+                return SITEMAP
+            return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self._sitemap_provider(tmp, fake_text).upcoming("Big Thief", START, END)
+            before = len(calls)
+            refreshed = self._sitemap_provider(tmp, fake_text, refresh=True)
+            self.assertEqual(len(refreshed.upcoming("Big Thief", START, END)), 1)
+            # Both the sitemap and the parsed page are fetched again.
+            self.assertEqual(len(calls) - before, 2)
+
+    def test_expired_response_cache_refetches_listing_only(self) -> None:
+        calls = []
+
+        def fake_text(url):
+            calls.append(url)
+            if url.endswith("sitemap.xml"):
+                return SITEMAP
+            return ld_page("Big Thief", "2027-02-16T20:00:00-0500")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self._sitemap_provider(tmp, fake_text).upcoming("Big Thief", START, END)
+            before = len(calls)
+            expired = self._sitemap_provider(tmp, fake_text, response_ttl=0)
+            self.assertEqual(len(expired.upcoming("Big Thief", START, END)), 1)
+            # Parsed event nodes still have their week-long cache.
+            self.assertEqual(len(calls) - before, 1)
+
+    def test_second_render_uses_cache(self) -> None:
+        calls = []
+
+        def fake_render(url):
+            calls.append(url)
+            return ld_page("Big Thief", "2027-02-16T20:00:00-05:00", venue="NYC Rendered Room")
+
+        with tempfile.TemporaryDirectory() as tmp:
             first = FeedsProvider(
-                [SITEMAP_VENUE], TZ, fetch_text=fake_text, cache_dir=tmp, now=START, workers=1
+                [RENDERED_LISTING], TZ, render=fake_render, cache_dir=tmp, now=START, workers=1
             )
             self.assertEqual(len(first.upcoming("Big Thief", START, END)), 1)
             before = len(calls)
             second = FeedsProvider(
-                [SITEMAP_VENUE], TZ, fetch_text=fake_text, cache_dir=tmp, now=START, workers=1
+                [RENDERED_LISTING], TZ, render=fake_render, cache_dir=tmp, now=START, workers=1
             )
             self.assertEqual(len(second.upcoming("Big Thief", START, END)), 1)
-            # Only the sitemap is re-read; the event page came from cache.
-            self.assertEqual(len(calls) - before, 1)
+            self.assertEqual(len(calls) - before, 0)
+
+    def test_second_run_caches_json_api(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append((url, dict(params or {})))
+            return wp_payload("Big Thief  \u2219  February 20, 2027")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first = FeedsProvider(
+                [WP_POSTS_VENUE], TZ, get=fake_get, cache_dir=tmp, now=START, workers=1
+            )
+            self.assertEqual(len(first.upcoming("Big Thief", START, END)), 1)
+            before = len(calls)
+            second = FeedsProvider(
+                [WP_POSTS_VENUE], TZ, get=fake_get, cache_dir=tmp, now=START, workers=1
+            )
+            self.assertEqual(len(second.upcoming("Big Thief", START, END)), 1)
+            self.assertEqual(len(calls) - before, 0)
 
 
 class TestMrSmalls(unittest.TestCase):

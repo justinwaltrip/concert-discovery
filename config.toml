@@ -44,3 +44,9 @@ venues = "venues.txt"
 out_dir = "out"
 cache_dir = "cache"
 fixtures = "fixtures/events.json"
+
+[cache]
+# Reuse raw feed/rendered responses for this many seconds so quick re-runs
+# skip the slow fetches. Parsed JSON-LD event pages are still cached for a
+# week. Use --refresh to ignore the cache and re-fetch.
+ttl_seconds = 3600

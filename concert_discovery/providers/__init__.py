@@ -31,7 +31,9 @@ class CompositeProvider:
         return events
 
 
-def build_provider(cfg: Config, *, force_fixture: bool = False) -> Provider:
+def build_provider(
+    cfg: Config, *, force_fixture: bool = False, refresh: bool = False
+) -> Provider:
     names = ["fixture"] if force_fixture else _provider_names(cfg.provider)
     providers: list[Provider] = []
     for name in names:
@@ -44,7 +46,7 @@ def build_provider(cfg: Config, *, force_fixture: bool = False) -> Provider:
                 )
             print("  provider: skipping ticketmaster (no API key)", file=sys.stderr)
             continue
-        providers.append(_build_one(name, cfg))
+        providers.append(_build_one(name, cfg, refresh=refresh))
     if not providers:
         raise SystemExit("No usable providers: set TICKETMASTER_API_KEY or configure venues.txt")
     return providers[0] if len(providers) == 1 else CompositeProvider(providers)
@@ -63,7 +65,7 @@ def _provider_names(value: str) -> list[str]:
     return names
 
 
-def _build_one(name: str, cfg: Config) -> Provider:
+def _build_one(name: str, cfg: Config, *, refresh: bool = False) -> Provider:
     if name == "fixture":
         return FixtureProvider(cfg.fixtures_path, cfg.home.tz)
     if name == "feeds":
@@ -78,6 +80,8 @@ def _build_one(name: str, cfg: Config) -> Provider:
             venues,
             cfg.home.tz,
             cache_dir=Path(cfg.cache_dir) / "feeds",
+            response_ttl=cfg.cache_ttl_seconds,
+            refresh=refresh,
             user_agent=cfg.user_agent,
         )
     if name == "ticketmaster":

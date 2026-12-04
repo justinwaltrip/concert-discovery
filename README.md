@@ -21,6 +21,7 @@ make test                              # unit tests
 make demo                              # offline fixtures, no API key
 make run                               # live venue calendars (needs venues.txt)
 TICKETMASTER_API_KEY=... python3 -m concert_discovery --provider ticketmaster,feeds   # + TM
+python3 -m concert_discovery --refresh # ignore cached feed responses, re-fetch
 ```
 
 Outputs land in `out/`: `digest-YYYY-MM-DD.md` and `concerts.ics`.
@@ -68,10 +69,13 @@ name | adapter | url [| lat,lon]
 
 Coordinates are optional but needed for the radius filter. Date-only titles
 render as "time TBA" and become all-day `.ics` entries (20:00 is used only for
-sorting/windowing). JSON-LD pages are cached under `cache/feeds/` for a week, so
-large sitemaps are only fetched on the first run. Providers compose:
-`name = "feeds,ticketmaster"` in `config.toml` (or `--provider
-feeds,ticketmaster`); Ticketmaster is skipped if no key is set.
+sorting/windowing). Raw feed responses (listings, sitemaps, JSON APIs, RSS) are
+cached under `cache/feeds/` for an hour (`[cache] ttl_seconds`), so a quick
+re-run skips the slow fetches but still picks up newly posted shows. Parsed
+JSON-LD event pages are cached for a week. `--refresh` ignores the cache and
+re-fetches everything. Providers compose: `name = "feeds,ticketmaster"` in
+`config.toml` (or `--provider feeds,ticketmaster`); Ticketmaster is skipped if
+no key is set.
 
 `jsonld-listing` follows numbered `/page/N/` pagination and ignores `/page/N/`
 and `/feed/` as event URLs.
@@ -84,9 +88,10 @@ whole venue.
 The `*-rendered` adapters shell out to a local Chrome/Chromium
 (`CONCERT_DISCOVERY_BROWSER` overrides the auto-detected binary) because some
 calendars put a Vercel/Cloudflare JS challenge in front of the HTML. Rendering
-adds ~5 s per page on the first run; parsed JSON-LD is cached under
-`cache/feeds/` for a week. A missing browser logs a per-venue error and the
-rest of the run continues. No Python dependency is added.
+adds ~5 s per page; rendered responses are cached under `cache/feeds/` for an
+hour and parsed JSON-LD for a week, so repeat runs skip the browser. A missing
+browser logs a per-venue error and the rest of the run continues. No Python
+dependency is added.
 
 Still open: Squarespace venues whose calendars are text blocks rather than a
 structured collection, and Wix sites with no event sitemap.

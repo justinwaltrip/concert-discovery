@@ -34,6 +34,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, metavar="N", help="look-ahead window in days")
     p.add_argument("--demo", action="store_true", help="offline fixtures, no API key needed")
     p.add_argument(
+        "--refresh",
+        action="store_true",
+        help="ignore cached feed responses and re-fetch everything",
+    )
+    p.add_argument(
         "--mbids",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -103,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No artists found in {artists_path}", file=sys.stderr)
         return 2
 
-    provider = build_provider(cfg, force_fixture=args.demo)
+    provider = build_provider(cfg, force_fixture=args.demo, refresh=args.refresh)
     now = datetime.now(UTC)
     end = now + timedelta(days=cfg.search.window_days)
 

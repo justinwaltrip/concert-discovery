@@ -82,5 +82,21 @@ class TestLocalOverride(unittest.TestCase):
             self.assertEqual(cfg.home.label, "placeholder")
 
 
+class TestCacheConfig(unittest.TestCase):
+    def test_default_response_ttl_is_one_hour(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(BASE, encoding="utf-8")
+            cfg = load_config(str(path))
+        self.assertEqual(cfg.cache_ttl_seconds, 3600)
+
+    def test_response_ttl_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(BASE + "\n[cache]\nttl_seconds = 60\n", encoding="utf-8")
+            cfg = load_config(str(path))
+        self.assertEqual(cfg.cache_ttl_seconds, 60)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,7 @@ class Config:
     venues_path: str = "venues.txt"
     out_dir: str = "out"
     cache_dir: str = "cache"
+    cache_ttl_seconds: float = 3600.0
     fixtures_path: str = "fixtures/events.json"
     travel: list[Place] = field(default_factory=list)
     user_agent: str = DEFAULT_USER_AGENT
@@ -108,6 +109,7 @@ def load_config(
         search.window_days = window_days
 
     files = data.get("files", {})
+    cache = data.get("cache", {})
     cfg = Config(
         home=home,
         search=search,
@@ -116,6 +118,7 @@ def load_config(
         venues_path=files.get("venues", "venues.txt"),
         out_dir=files.get("out_dir", "out"),
         cache_dir=files.get("cache_dir", "cache"),
+        cache_ttl_seconds=float(cache.get("ttl_seconds", 3600)),
         fixtures_path=files.get("fixtures", "fixtures/events.json"),
         travel=travel,
         user_agent=data.get("http", {}).get("user_agent", DEFAULT_USER_AGENT),

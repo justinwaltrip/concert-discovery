@@ -71,7 +71,9 @@ _PAGE_LINK = re.compile(r'href=["\']([^"\']*/page/\d+/?)(?:[?#][^"\']*)?["\']', 
 _DATE_IN_PATH = re.compile(r"/(\d{4})/(\d{2})/(\d{2})/")
 _SITEMAP_RECENT_DAYS = 400
 _CACHE_TTL_SECONDS = 7 * 24 * 3600
+_RESPONSE_TTL_SECONDS = 60 * 60
 _CACHE_VERSION = 1
+_RESPONSE_CACHE_VERSION = 1
 _MRSMALLS_ROOMS = ("theatre", "funhouse", "cafe", "sanctuary", "offiste")
 _BROWSER_TIMEOUT_SECONDS = 90
 _BROWSER_USER_AGENT = (
@@ -188,6 +190,8 @@ class FeedsProvider:
         fetch_text: GetText | None = None,
         render: GetText | None = None,
         cache_dir: str | Path | None = None,
+        response_ttl: float = _RESPONSE_TTL_SECONDS,
+        refresh: bool = False,
         user_agent: str = "concert-discovery-poc/0.1",
         min_interval: float = 0.25,
         max_pages: int = 300,
@@ -205,7 +209,11 @@ class FeedsProvider:
             get_text=fetch_text
             or (lambda url: get_text(url, headers={"User-Agent": user_agent})),
             render=render or browser_render,
-            cache=_Cache(cache_dir),
+            cache=_Cache(
+                cache_dir,
+                response_ttl=response_ttl,
+                refresh=refresh,
+            ),
             max_pages=max_pages,
             workers=workers,
         )
@@ -267,6 +275,31 @@ class _Context:
     max_pages: int
     workers: int
 
+    def fetch_text(self, url: str) -> str:
+        cached = self.cache.get_response(url, "text")
+        if cached is not None:
+            return cached
+        text = self.get_text(url)
+        self.cache.set_response(url, "text", text)
+        return text
+
+    def fetch_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        key = _cache_key(url, params)
+        cached = self.cache.get_response(key, "json")
+        if cached is not None:
+            return cached
+        data = self.get_json(url, params)
+        self.cache.set_response(key, "json", data)
+        return data
+
+    def render_html(self, url: str) -> str:
+        cached = self.cache.get_response(url, "render")
+        if cached is not None:
+            return cached
+        text = self.render(url)
+        self.cache.set_response(url, "render", text)
+        return text
+
     def shows_for_pages(self, venue: Venue, urls: Iterable[str]) -> list[Show]:
         pages = list(dict.fromkeys(urls))[: self.max_pages]
         if not pages:
@@ -293,7 +326,7 @@ class _Context:
     def shows_from_page(self, url: str, venue: Venue) -> list[Show]:
         nodes = self.cache.get(url)
         if nodes is None:
-            nodes = _jsonld_nodes(self.get_text(url))
+            nodes = _jsonld_nodes(self.fetch_text(url))
             self.cache.set(url, nodes)
         shows = []
         for node in nodes:
@@ -304,24 +337,35 @@ class _Context:
 
 
 class _Cache:
-    """Small on-disk cache of parsed JSON-LD event nodes per page URL."""
+    """On-disk cache of parsed JSON-LD nodes and raw fetched responses.
 
-    def __init__(self, root: str | Path | None, ttl: float = _CACHE_TTL_SECONDS) -> None:
+    Parsed event pages change rarely, so they live for a week. Raw listing,
+    sitemap, JSON and rendered responses are reused for a shorter window so a
+    quick re-run skips the slow fetches without hiding newly posted shows.
+    """
+
+    def __init__(
+        self,
+        root: str | Path | None,
+        ttl: float = _CACHE_TTL_SECONDS,
+        *,
+        response_ttl: float = _RESPONSE_TTL_SECONDS,
+        refresh: bool = False,
+    ) -> None:
         self.root = Path(root) if root else None
         self.ttl = ttl
+        self.response_ttl = response_ttl
+        self.refresh = refresh
 
-    def _path(self, url: str) -> Path:
+    def _path(self, url: str, suffix: str = "") -> Path:
         assert self.root is not None
-        return self.root / f"{hashlib.sha1(url.encode()).hexdigest()}.json"
+        return self.root / f"{hashlib.sha1(url.encode()).hexdigest()}{suffix}.json"
 
     def get(self, url: str) -> list[dict] | None:
-        if self.root is None:
+        if self.root is None or self.refresh:
             return None
-        try:
-            data = json.loads(self._path(url).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        if data.get("version") != _CACHE_VERSION or data.get("url") != url:
+        data = self._load(self._path(url))
+        if not data or data.get("version") != _CACHE_VERSION or data.get("url") != url:
             return None
         if time.time() - float(data.get("fetched", 0)) > self.ttl:
             return None
@@ -334,23 +378,69 @@ class _Cache:
     def set(self, url: str, nodes: list[dict]) -> None:
         if self.root is None:
             return
+        self._write(
+            self._path(url),
+            {"version": _CACHE_VERSION, "url": url, "fetched": time.time(), "nodes": nodes},
+        )
+
+    def get_response(self, url: str, kind: str) -> Any:
+        if self.root is None or self.refresh:
+            return None
+        data = self._load(self._path(url, f".{kind}"))
+        if not data or data.get("version") != _RESPONSE_CACHE_VERSION:
+            return None
+        if data.get("url") != url or data.get("kind") != kind:
+            return None
+        if time.time() - float(data.get("fetched", 0)) > self.response_ttl:
+            return None
+        return data.get("body")
+
+    def set_response(self, url: str, kind: str, body: Any) -> None:
+        if self.root is None:
+            return
+        self._write(
+            self._path(url, f".{kind}"),
+            {
+                "version": _RESPONSE_CACHE_VERSION,
+                "url": url,
+                "kind": kind,
+                "fetched": time.time(),
+                "body": body,
+            },
+        )
+
+    @staticmethod
+    def _load(path: Path) -> dict | None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _write(self, path: Path, payload: dict) -> None:
+        if self.root is None:
+            return
         try:
             self.root.mkdir(parents=True, exist_ok=True)
-            self._path(url).write_text(
-                json.dumps(
-                    {"version": _CACHE_VERSION, "url": url, "fetched": time.time(), "nodes": nodes}
-                ),
+            path.write_text(
+                json.dumps(payload, ensure_ascii=False),
                 encoding="utf-8",
             )
         except OSError:
             pass
 
 
+def _cache_key(url: str, params: dict[str, Any] | None) -> str:
+    if not params:
+        return url
+    return f"{url}?{urllib.parse.urlencode(sorted(params.items()))}"
+
+
 def _wp_posts(venue: Venue, ctx: _Context) -> list[Show]:
     base = venue.url.rstrip("/") + "/wp-json/wp/v2/posts"
     shows: list[Show] = []
     for page in range(1, 6):
-        payload = ctx.get_json(
+        payload = ctx.fetch_json(
             base,
             {
                 "per_page": 100,
@@ -392,7 +482,7 @@ def _promowest(venue: Venue, ctx: _Context) -> list[Show]:
     base, params = _split_url(venue.url)
     shows: list[Show] = []
     for page in range(1, 21):
-        payload = ctx.get_json(base, {**params, "page": page})
+        payload = ctx.fetch_json(base, {**params, "page": page})
         data = payload.get("data") if isinstance(payload, dict) else payload
         if not data:
             break
@@ -417,7 +507,7 @@ def _tribe(venue: Venue, ctx: _Context) -> list[Show]:
     params.setdefault("per_page", "100")
     shows: list[Show] = []
     for page in range(1, 21):
-        payload = ctx.get_json(base, {**params, "page": page})
+        payload = ctx.fetch_json(base, {**params, "page": page})
         items = payload.get("events") if isinstance(payload, dict) else payload
         if not items:
             break
@@ -443,7 +533,7 @@ def _tribe(venue: Venue, ctx: _Context) -> list[Show]:
 
 def _squarespace(venue: Venue, ctx: _Context) -> list[Show]:
     base, params = _split_url(venue.url)
-    payload = ctx.get_json(base, {**params, "format": "json"})
+    payload = ctx.fetch_json(base, {**params, "format": "json"})
     items = []
     if isinstance(payload, dict):
         items = payload.get("upcoming") or payload.get("items") or []
@@ -460,11 +550,11 @@ def _squarespace(venue: Venue, ctx: _Context) -> list[Show]:
 
 
 def _rss(venue: Venue, ctx: _Context) -> list[Show]:
-    return _shows_from_rss(ctx.get_text(venue.url), venue, ctx.tz)
+    return _shows_from_rss(ctx.fetch_text(venue.url), venue, ctx.tz)
 
 
 def _rss_rendered(venue: Venue, ctx: _Context) -> list[Show]:
-    text = ctx.render(venue.url)
+    text = ctx.render_html(venue.url)
     # Chrome's XML viewer wraps the feed in <pre> with escaped markup.
     pre = re.search(r"<pre[^>]*>(.*?)</pre>", text, re.DOTALL | re.IGNORECASE)
     if pre is not None:
@@ -546,7 +636,7 @@ def _parse_rss_datetime(value: str, tz: tzinfo) -> tuple[datetime, bool] | None:
 def _mrsmalls(venue: Venue, ctx: _Context) -> list[Show]:
     shows: list[Show] = []
     for room in _MRSMALLS_ROOMS:
-        text = ctx.get_text(f"https://mrsmalls.com/listing/upcoming-{room}-events/")
+        text = ctx.fetch_text(f"https://mrsmalls.com/listing/upcoming-{room}-events/")
         for match in _MS_EVENT.finditer(text):
             raw_date, url, raw_title = match.groups()
             start = _parse_ms_date(raw_date, ctx.tz)
@@ -573,7 +663,7 @@ def _parse_ms_date(value: str, tz: tzinfo) -> datetime | None:
 
 
 def _jsonld_listing(venue: Venue, ctx: _Context) -> list[Show]:
-    text = ctx.get_text(venue.url)
+    text = ctx.fetch_text(venue.url)
     links = _event_links(text, venue.url)
     # Some listings paginate ``/shows/page/N/``. Follow the
     # numbered pages while they keep adding new event links.
@@ -581,7 +671,7 @@ def _jsonld_listing(venue: Venue, ctx: _Context) -> list[Show]:
         if len(links) >= ctx.max_pages:
             break
         try:
-            page_text = ctx.get_text(page_url)
+            page_text = ctx.fetch_text(page_url)
         except HTTPError:
             break
         new = [url for url in _event_links(page_text, page_url) if url not in links]
@@ -643,7 +733,7 @@ def _jsonld_sitemap(venue: Venue, ctx: _Context) -> list[Show]:
 def _sitemap_entries(url: str, ctx: _Context, depth: int = 0) -> list[tuple[str, str | None]]:
     if depth > 2:
         return []
-    root = ET.fromstring(ctx.get_text(url))
+    root = ET.fromstring(ctx.fetch_text(url))
     if _local(root.tag) == "sitemapindex":
         entries: list[tuple[str, str | None]] = []
         for node in root:
@@ -703,7 +793,7 @@ def _jsonld_rendered(venue: Venue, ctx: _Context) -> list[Show]:
     others only link to event pages (City Winery). For the latter, plain HTTP
     is tried first and a rendered fetch is used only when it yields no events.
     """
-    listing = ctx.render(venue.url)
+    listing = ctx.render_html(venue.url)
     shows = _shows_from_html(listing, venue, ctx.tz)
     if shows:
         return shows
@@ -758,14 +848,14 @@ def _shows_from_rendered_page(url: str, venue: Venue, ctx: _Context) -> list[Sho
     key = "browser:" + url
     nodes = ctx.cache.get(key)
     if nodes is None:
-        nodes = _jsonld_nodes(ctx.render(url))
+        nodes = _jsonld_nodes(ctx.render_html(url))
         ctx.cache.set(key, nodes)
     return [s for node in nodes if (s := _show_from_node(node, venue, ctx.tz))]
 
 
 def _calendar_rendered(venue: Venue, ctx: _Context) -> list[Show]:
     """Render a calendar listing whose cards carry ``Title - Ddd, Month DD, YYYY``."""
-    text = ctx.render(venue.url)
+    text = ctx.render_html(venue.url)
     shows: list[Show] = []
     for tag in _A_TAG.findall(text):
         href = _ATTR_HREF.search(tag)
