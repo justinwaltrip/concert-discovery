@@ -38,9 +38,9 @@ Sone is Linux-only, so on macOS the client talks to it inside Docker: `make sone
 
 Layout: `concert_discovery/` (package), `artists.example.txt` (tracked template; copy to `artists.txt` — gitignored — and edit), `venues.example.txt` (tracked venue-watchlist template; copy to `venues.txt` — gitignored), `config.toml` (home + travel cities + radius + window), `fixtures/events.json` (generic demo data, dates relative to today) plus optional gitignored `fixtures/events.local.json` for personal events (merged over the demo set), `tests/`.
 
-Caveats: venue feeds are public web pages (no key) but site-specific adapters that can change without notice; each calendar is fetched once per run and matched locally. Ticketmaster is now company/partner-gated (free self-serve developer accounts are no longer available), so it is optional and skipped with a warning when no key is set. Finding no shows is normal for a pop-heavy list: these rooms book indie/rock acts, while arena tours live behind Ticketmaster/AXS. MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried); feeds-only runs skip MBID lookups entirely (they are only needed for Ticketmaster's keyword search), so a normal run takes seconds. Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
+Caveats: venue feeds are public web pages (no key) but site-specific adapters that can change without notice; each calendar is fetched once per run and matched locally. Ticketmaster is now company/partner-gated (free self-serve developer accounts are no longer available), so it is optional and skipped with a warning when no key is set. Finding no shows is normal for a pop-heavy list: club and mid-size rooms book indie/rock acts, while large rooms are covered by their own RSS/JSON calendars when they publish one (otherwise arena tours still live behind Ticketmaster/AXS). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried); feeds-only runs skip MBID lookups entirely (they are only needed for Ticketmaster's keyword search), so a normal run takes seconds. Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
 
-## Venue feeds (built 2026-11-30)
+## Venue feeds (built 2026-11-30; RSS added 2026-12-04)
 
 Ticketmaster misses Etix/AXS rooms, so `--provider feeds` pulls venue calendars
 directly and matches line-ups locally. This catches shows at rooms that only
@@ -63,6 +63,8 @@ name | adapter | url [| lat,lon]
 | `mrsmalls` | WordPress microdata on the per-room listing pages | multiple rooms per site |
 | `tribe` | The Events Calendar REST: `/wp-json/tribe/events/v1/events`, `title` + `start_date`/`all_day`/`url` | works on any Events Calendar site |
 | `squarespace` | Squarespace collection JSON: `<collection>?format=json`, `title` + `startDate` (epoch ms) + `fullUrl` | needs a structured events collection |
+| `rss` | RSS/Event feed: Carbonhouse `ev:startdate` or a Trust/Tessitura-style `<datetime>`/`<date>` + `<venue>` | date and room come from the feed; one feed can cover several theaters |
+| `rss-rendered` | the same feed fetched through headless Chrome | for hosts whose WAF 406s plain HTTP |
 
 Coordinates are optional but needed for the radius filter. Date-only titles
 render as "time TBA" and become all-day `.ics` entries (20:00 is used only for
@@ -79,7 +81,7 @@ and `/feed/` as event URLs.
 404. A 404 on a single retired event page is skipped rather than dropping the
 whole venue.
 
-The two `*-rendered` adapters shell out to a local Chrome/Chromium
+The `*-rendered` adapters shell out to a local Chrome/Chromium
 (`CONCERT_DISCOVERY_BROWSER` overrides the auto-detected binary) because some
 calendars put a Vercel/Cloudflare JS challenge in front of the HTML. Rendering
 adds ~5 s per page on the first run; parsed JSON-LD is cached under
@@ -179,7 +181,8 @@ end-to-end on macOS: `--sone-print` returned 70 favorite artists.
 - [x] Home location + radius — set in gitignored `config.local.toml` (kept out of git); radius in `config.toml`/local
 - [x] Output — Markdown digest + `.ics` (both implemented; Obsidian note / RSS still possible)
 - [x] Artist list — hand-curated `artists.txt` (Sone MCP remains an optional auto-fill for Justin's half)
-- [x] Etix/indie coverage — venue feed provider with `wp-posts`, `promowest`, `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`; Squarespace/Wix rooms without structured event data still open
+- [x] Etix/indie coverage — venue feed provider with `wp-posts`, `promowest`, `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`, `tribe`, `squarespace`, `rss`; Squarespace/Wix rooms without structured event data still open
+- [x] Large-room coverage — `rss`/`rss-rendered` adapters read arena/theater event feeds; JS-only casino calendars still need a bespoke adapter
 - [x] Travel — `[[travel]]` places in `config.local.toml` (a nearby city enabled), per-place radius
 - [ ] Optional next: `launchd`/cron schedule, and consider `.ics` push vs. note-only
 - [ ] Matching aliases from MusicBrainz (e.g. `half alive` → `half·alive`) still unpulled

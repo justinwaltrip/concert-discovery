@@ -12,6 +12,7 @@ import unicodedata
 from collections.abc import Iterable
 
 _PUNCT = re.compile(r"[^a-z0-9 ]+")
+_POSSESSIVE = re.compile(r"'s\b")
 _TRIBUTE = re.compile(
     r"\b(?:"
     r"cover band|tribute band|tribute|karaoke|"
@@ -23,8 +24,11 @@ _TRIBUTE = re.compile(
 
 
 def normalize(name: str) -> str:
-    s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
-    s = s.casefold().replace("&", " and ").replace("'", "")
+    s = name.replace("\u2019", "'")
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    s = s.casefold().replace("&", " and ")
+    s = _POSSESSIVE.sub("", s)
+    s = s.replace("'", "")
     s = _PUNCT.sub(" ", s)
     return " ".join(s.split())
 

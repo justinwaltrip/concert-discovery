@@ -6,7 +6,7 @@ stays easy to edit. Each line:
     name | adapter | url [| lat,lon]
 
 Adapters name the site shape ("wp-posts", "promowest", "jsonld-listing",
-"jsonld-sitemap", "mrsmalls", "tribe", "squarespace"). Coordinates are
+"jsonld-sitemap", "mrsmalls", "tribe", "squarespace", "rss"). Coordinates are
 optional; without them the radius filter cannot place the show.
 """
 
@@ -25,6 +25,8 @@ ADAPTERS = (
     "mrsmalls",
     "tribe",
     "squarespace",
+    "rss",
+    "rss-rendered",
 )
 
 

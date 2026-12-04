@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import tempfile
 import unittest
@@ -48,7 +49,7 @@ class TestParseVenues(unittest.TestCase):
 
     def test_rejects_unknown_adapter(self) -> None:
         with self.assertRaises(ValueError):
-            parse_venues("X | rss | https://example.com")
+            parse_venues("X | podcast | https://example.com")
 
     def test_rejects_short_line(self) -> None:
         with self.assertRaises(ValueError):
@@ -478,6 +479,85 @@ class TestSquarespace(unittest.TestCase):
         events = provider.upcoming("Big Thief", START, END)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].event_name, "NYC Test Hall — Big Thief")
+
+
+RSS_VENUE = Venue(
+    "NYC RSS Arena",
+    "rss",
+    "https://venue.test/events/rss",
+    40.7128,
+    -74.0060,
+)
+
+CARBONHOUSE_RSS = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:ev="http://purl.org/rss/1.0/modules/event/">
+  <channel>
+    <item>
+      <title>Big Thief</title>
+      <link>https://venue.test/events/detail/big-thief</link>
+      <dc:date>2027-02-16T20:00:00Z</dc:date>
+      <ev:startdate>2027-02-16T20:00:00Z</ev:startdate>
+      <ev:location>NYC RSS Arena</ev:location>
+    </item>
+  </channel>
+</rss>"""
+
+TRUST_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <item>
+      <title>Queens of the Stone Age</title>
+      <link>https://venue.test/production/1/queens</link>
+      <date>Fri, May 21, 2027</date>
+      <time>7:00PM</time>
+      <datetime>Fri, May 21, 2027, 7:00PM</datetime>
+      <venue>NYC Test Opera House</venue>
+    </item>
+    <item>
+      <title>Brit Floyd</title>
+      <link>https://venue.test/production/2/brit-floyd</link>
+      <date>Sun, April 18, 2027</date>
+      <time>8:00PM</time>
+      <venue>NYC Test Playhouse</venue>
+    </item>
+  </channel>
+</rss>"""
+
+
+class TestRss(unittest.TestCase):
+    def test_parses_carbonhouse_startdate_and_location(self) -> None:
+        provider = FeedsProvider([RSS_VENUE], TZ, fetch_text=lambda url: CARBONHOUSE_RSS)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].start.hour, 20)  # kept in UTC until render
+        self.assertEqual(events[0].venue, "NYC RSS Arena")
+        self.assertTrue(events[0].time_known)
+
+    def test_parses_trust_datetime_and_uses_item_venue_name(self) -> None:
+        provider = FeedsProvider([RSS_VENUE], TZ, fetch_text=lambda url: TRUST_RSS)
+        events = provider.upcoming("Queens of the Stone Age", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "NYC Test Opera House")
+        self.assertEqual(events[0].start.hour, 19)
+        self.assertTrue(events[0].time_known)
+
+        brit = provider.upcoming("Brit Floyd", START, END)[0]
+        self.assertEqual(brit.venue, "NYC Test Playhouse")
+        self.assertEqual(brit.start.hour, 20)
+
+    def test_rss_rendered_unwraps_chrome_xml_view(self) -> None:
+        rendered = (
+            "<html><body><pre style='white-space: pre-wrap;'>"
+            + html.escape(CARBONHOUSE_RSS)
+            + "</pre></body></html>"
+        )
+        venue = Venue("NYC RSS Arena", "rss-rendered", "https://venue.test/events/rss", 40.7128, -74.0060)
+        provider = FeedsProvider([venue], TZ, render=lambda url: rendered, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "NYC RSS Arena")
 
 
 RENDERED_LISTING = Venue(

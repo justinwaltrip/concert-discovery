@@ -67,11 +67,14 @@ class TestMatching(unittest.TestCase):
     def test_normalize(self) -> None:
         self.assertEqual(normalize("The National!"), "the national")
         self.assertEqual(normalize("Simon & Garfunkel"), "simon and garfunkel")
+        self.assertEqual(normalize("Kenny Chesney\u2019s"), "kenny chesney")
+        self.assertEqual(normalize("Guns N' Roses"), "guns n roses")
 
     def test_matches(self) -> None:
         self.assertTrue(names_match("The National", "National"))
         self.assertTrue(names_match("Phoebe Bridgers", "phoebe bridgers"))
         self.assertFalse(names_match("Big Thief", "Taylor Swift"))
+        self.assertTrue(names_match("Kenny Chesney", "Kenny Chesney\u2019s The Original Vibe Room Tour 2027"))
 
     def test_containment_is_token_based(self) -> None:
         # Regression: "TINASHE" used to substring-match "Ashe".

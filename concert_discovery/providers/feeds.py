@@ -4,7 +4,7 @@ Ticketmaster misses Etix/AXS shows (and is now company/partner-gated), so this
 provider reads venue calendars directly. It pulls each calendar once per run
 and matches line-ups locally against the tracked artist list.
 
-Supported site shapes (verified 2026-11-30):
+Supported site shapes (verified 2026-12-04):
 
 - ``wp-posts``      — WordPress REST posts, title ``Artist ∙ Date``.
 - ``promowest``     — PromoWest JSON API, ``headline`` + ``date``/``time_show``
@@ -23,6 +23,10 @@ Supported site shapes (verified 2026-11-30):
 - ``calendar-rendered`` — renders a calendar of ``<a title="Artist - Ddd,
   Month DD, YYYY">`` cards, one pass per page. For sites whose listing already
   carries the date but whose event pages are protected.
+- ``rss``         — an RSS/Event feed (Carbonhouse ``ev:startdate`` or a
+  Culture/Tessitura-style ``<datetime>``/``<date>`` + ``<venue>``).
+- ``rss-rendered``— the same feed fetched through headless Chrome when the
+  host blocks plain HTTP with a WAF.
 """
 
 from __future__ import annotations
@@ -455,6 +459,90 @@ def _squarespace(venue: Venue, ctx: _Context) -> list[Show]:
     return shows
 
 
+def _rss(venue: Venue, ctx: _Context) -> list[Show]:
+    return _shows_from_rss(ctx.get_text(venue.url), venue, ctx.tz)
+
+
+def _rss_rendered(venue: Venue, ctx: _Context) -> list[Show]:
+    text = ctx.render(venue.url)
+    # Chrome's XML viewer wraps the feed in <pre> with escaped markup.
+    pre = re.search(r"<pre[^>]*>(.*?)</pre>", text, re.DOTALL | re.IGNORECASE)
+    if pre is not None:
+        text = html.unescape(pre.group(1))
+    return _shows_from_rss(text, venue, ctx.tz)
+
+
+def _shows_from_rss(text: str, venue: Venue, tz: tzinfo) -> list[Show]:
+    root = ET.fromstring(text)
+    shows: list[Show] = []
+    for item in root.iter():
+        if _local(item.tag) != "item":
+            continue
+        title = _child_text(item, "title")
+        start = _rss_start(item, tz)
+        if not title or start is None:
+            continue
+        when, time_known = start
+        place = _child_text(item, "venue") or _child_text(item, "location")
+        item_venue = venue
+        if place and place.casefold() != venue.name.casefold():
+            item_venue = Venue(
+                place,
+                venue.adapter,
+                venue.url,
+                venue.latitude,
+                venue.longitude,
+            )
+        shows.append(
+            Show(
+                html.unescape(title),
+                when,
+                item_venue,
+                _child_text(item, "link"),
+                time_known=time_known,
+            )
+        )
+    return _dedupe(shows)
+
+
+def _rss_start(item: ET.Element, tz: tzinfo) -> tuple[datetime, bool] | None:
+    raw = _child_text(item, "startdate") or _child_text(item, "datetime")
+    if raw:
+        parsed = _parse_rss_datetime(raw, tz)
+        if parsed is not None:
+            return parsed
+    day = _child_text(item, "date")
+    if day:
+        clock = _child_text(item, "time")
+        parsed = _parse_rss_datetime(f"{day}, {clock}" if clock else day, tz)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _parse_rss_datetime(value: str, tz: tzinfo) -> tuple[datetime, bool] | None:
+    raw = " ".join(value.split())
+    iso = _parse_iso(raw, tz)
+    if iso is not None:
+        return iso
+    for fmt in (
+        "%a, %b %d, %Y, %I:%M%p",
+        "%a, %B %d, %Y, %I:%M%p",
+        "%a, %b %d, %Y, %I:%M %p",
+        "%a, %B %d, %Y, %I:%M %p",
+        "%a, %b %d, %Y",
+        "%a, %B %d, %Y",
+    ):
+        try:
+            parsed = datetime.strptime(raw, fmt)
+        except ValueError:
+            continue
+        if "%I" in fmt:
+            return parsed.replace(tzinfo=tz), True
+        return parsed.replace(hour=20, minute=0, tzinfo=tz), False
+    return None
+
+
 def _mrsmalls(venue: Venue, ctx: _Context) -> list[Show]:
     shows: list[Show] = []
     for room in _MRSMALLS_ROOMS:
@@ -768,7 +856,7 @@ def _parse_iso(value: Any, tz: tzinfo) -> tuple[datetime, bool] | None:
         parsed = datetime.fromisoformat(raw)
     except ValueError:
         return None
-    if "T" not in raw:
+    if ":" not in raw:
         return parsed.replace(hour=20, tzinfo=tz), False
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=tz)
@@ -861,4 +949,6 @@ _ADAPTERS = {
     "mrsmalls": _mrsmalls,
     "tribe": _tribe,
     "squarespace": _squarespace,
+    "rss": _rss,
+    "rss-rendered": _rss_rendered,
 }
