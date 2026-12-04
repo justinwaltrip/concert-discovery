@@ -23,6 +23,10 @@ Supported site shapes (verified 2026-12-04):
 - ``calendar-rendered`` — renders a calendar of ``<a title="Artist - Ddd,
   Month DD, YYYY">`` cards, one pass per page. For sites whose listing already
   carries the date but whose event pages are protected.
+- ``capa``        — a Tessitura WordPress productions REST endpoint; the
+  performance date and room are read from the rendered body.
+- ``nfl-events``  — an NFL club event calendar (stadium concerts), where each
+  card carries a date, detail link, and room.
 - ``rss``         — an RSS/Event feed (Carbonhouse ``ev:startdate`` or a
   Culture/Tessitura-style ``<datetime>``/``<date>`` + ``<venue>``).
 - ``rss-rendered``— the same feed fetched through headless Chrome when the
@@ -109,6 +113,45 @@ _MS_EVENT = re.compile(
     r'href="(https://mrsmalls\.com/events/[^"]+)".*?'
     r'itemprop="name"[^>]*>\s*(.*?)\s*</h[1-6]>',
     re.DOTALL | re.IGNORECASE,
+)
+# Tessitura WordPress productions keep the performance date in the rendered
+# body, e.g. "Thursday, May 6, 2027 | 7:00 PM".
+_CAPA_DATE = re.compile(
+    r"(?P<weekday>[A-Z][a-z]+),\s+(?P<month>[A-Z][a-z]+)\s+(?P<day>\d{1,2}),\s+(?P<year>\d{4})"
+    r"(?:\s*\|\s*(?P<hour>\d{1,2}):(?P<minute>\d{2})\s*(?P<ampm>[APap][Mm]))?"
+)
+_CAPA_ROOM = re.compile(r"<h3[^>]*>\s*(.*?)\s*</h3>", re.IGNORECASE | re.DOTALL)
+_CAPA_VENUE_WORDS = (
+    "theatre",
+    "theater",
+    "hall",
+    "center",
+    "centre",
+    "pavilion",
+    "auditorium",
+    "arena",
+    "stage",
+)
+# NFL club event calendars render cards with a date, a detail link, and the
+# room. The card title is often a news headline, so the detail page's <title>
+# is used for the line-up.
+_NFL_CARD = re.compile(
+    r'nfl-o-event-card__date">\s*(?P<date>[^<]+?)\s*</p>.*?'
+    r'nfl-o-event-card__title">\s*<a[^>]+href="(?P<link>[^"]+)"[^>]*>(?P<title>.*?)</a>.*?'
+    r'(?:nfl-o-event-card__summary">(?P<summary>.*?)</div>.*?)?'
+    r'nfl-o-event-card__location">\s*(?P<location>[^<]*?)\s*</p>',
+    re.DOTALL | re.IGNORECASE,
+)
+_SUPPORT_KEYWORD = re.compile(
+    r"\bwith\s+(?:special\s+guests?|support(?:\s+acts?)?|guests?)\s+([^.!;\n]{2,120})",
+    re.IGNORECASE,
+)
+_SUPPORT_CAPITAL = re.compile(r"\bWith\s+([A-Z][^.!;\n]{2,120})")
+# e.g. "Sat Jun 12 | 06:00 PM - 11:00 PM" (the year is omitted).
+_NFL_DATE = re.compile(
+    r"(?P<weekday>[A-Z][a-z]{2})\s+(?P<month>[A-Z][a-z]{2})\s+(?P<day>\d{1,2})"
+    r"(?:\s*\|\s*(?P<time>\d{1,2}:\d{2}\s*[AP]M))?",
+    re.IGNORECASE,
 )
 
 
@@ -258,6 +301,10 @@ class FeedsProvider:
                 print(f"  feeds: {venue.name}: HTTP {exc.status}", file=sys.stderr)
             except (ValueError, KeyError, TypeError, ET.ParseError) as exc:
                 print(f"  feeds: {venue.name}: bad payload ({exc})", file=sys.stderr)
+            except OSError as exc:
+                # Slow/refused connections (timeouts are OSError) must not
+                # abort the whole run.
+                print(f"  feeds: {venue.name}: network error ({exc})", file=sys.stderr)
             except BrowserError as exc:
                 print(f"  feeds: {venue.name}: {exc}", file=sys.stderr)
         self._shows = _dedupe(shows)
@@ -549,6 +596,191 @@ def _squarespace(venue: Venue, ctx: _Context) -> list[Show]:
     return shows
 
 
+def _capa(venue: Venue, ctx: _Context) -> list[Show]:
+    """Read productions from a Tessitura WordPress REST API.
+
+    The API exposes the production title, link, and rendered body; the
+    performance date and room live in the body (not in a date field). The API
+    is slow when asked for many items at once, so fetch small pages in
+    parallel and keep every full date found.
+    """
+    base, params = _split_url(venue.url)
+    per_page = int(params.get("per_page", 25))
+    params["per_page"] = str(per_page)
+    first = _capa_page(ctx, base, params, 1)
+    if not first:
+        return []
+    items = list(first)
+    if len(first) == per_page:
+        page = 2
+        # Fetch a batch at a time so a short/empty page ends the scan without
+        # requesting the whole (mostly historical) catalogue.
+        while page <= 40:
+            batch = list(range(page, min(page + ctx.workers, 41)))
+            with ThreadPoolExecutor(max_workers=ctx.workers) as pool:
+                results = list(pool.map(lambda p: _capa_page(ctx, base, params, p), batch))
+            stop = False
+            for page_items in results:
+                if not page_items:
+                    stop = True
+                    break
+                items.extend(page_items)
+                if len(page_items) < per_page:
+                    stop = True
+                    break
+            if stop:
+                break
+            page += len(batch)
+
+    shows: list[Show] = []
+    for item in items:
+        title = _capa_title(item)
+        if not title:
+            continue
+        link = item.get("link")
+        content = ((item.get("content") or {}).get("rendered") or "")
+        content = html.unescape(content).replace("\xa0", " ")
+        for match in _CAPA_DATE.finditer(content):
+            start, time_known = _parse_capa_date(match, ctx.tz)
+            if start is None:
+                continue
+            room = _capa_room(content, match.end())
+            item_venue = venue
+            if room and room.casefold() != venue.name.casefold():
+                item_venue = Venue(
+                    room,
+                    venue.adapter,
+                    venue.url,
+                    venue.latitude,
+                    venue.longitude,
+                )
+            shows.append(
+                Show(
+                    _clean_title(title, venue),
+                    start,
+                    item_venue,
+                    link,
+                    time_known=time_known,
+                )
+            )
+    return _dedupe(shows)
+
+
+def _capa_page(
+    ctx: _Context, base: str, params: dict[str, Any], page: int
+) -> list[dict]:
+    try:
+        payload = ctx.fetch_json(base, {**params, "page": page})
+    except (HTTPError, OSError, ValueError):
+        return []
+    return payload if isinstance(payload, list) else []
+
+
+def _capa_title(item: dict) -> str:
+    title = item.get("title")
+    if isinstance(title, dict):
+        title = title.get("rendered")
+    text = html.unescape(re.sub(r"<[^>]+>", " ", str(title or "")))
+    return " ".join(text.split())
+
+
+def _parse_capa_date(match: re.Match[str], tz: tzinfo) -> tuple[datetime, bool] | None:
+    month, day, year = match.group("month"), match.group("day"), match.group("year")
+    hour, minute, ampm = match.group("hour"), match.group("minute"), match.group("ampm")
+    try:
+        if hour and minute and ampm:
+            parsed = datetime.strptime(
+                f"{month} {day} {year} {hour}:{minute} {ampm.upper()}",
+                "%B %d %Y %I:%M %p",
+            )
+            return parsed.replace(tzinfo=tz), True
+        parsed = datetime.strptime(f"{month} {day} {year}", "%B %d %Y")
+        return parsed.replace(hour=20, minute=0, tzinfo=tz), False
+    except ValueError:
+        return None
+
+
+def _capa_room(content: str, start: int) -> str | None:
+    """Find the room heading that follows the performance date, if any."""
+    for match in _CAPA_ROOM.finditer(content, start):
+        if match.start() - start > 5000:
+            break
+        name = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", match.group(1))).split())
+        if (
+            name
+            and len(name) <= 80
+            and any(word in name.casefold() for word in _CAPA_VENUE_WORDS)
+        ):
+            return name
+    return None
+
+
+def _nfl_events(venue: Venue, ctx: _Context) -> list[Show]:
+    """Read an NFL club event calendar (stadium concerts, etc.)."""
+    text = ctx.fetch_text(venue.url)
+    today = ctx.now.date()
+    shows: list[Show] = []
+    for match in _NFL_CARD.finditer(text):
+        start = _nfl_start(match.group("date"), ctx.tz, today)
+        if start is None:
+            continue
+        when, time_known = start
+        link = urllib.parse.urljoin(venue.url, html.unescape(match.group("link")))
+        fallback = _strip_tags(match.group("title"))
+        title = _with_support(_nfl_title(link, fallback, ctx), match.group("summary") or "")
+        if not title:
+            continue
+        room = _strip_tags(match.group("location"))
+        item_venue = venue
+        if room and room.casefold() != venue.name.casefold():
+            item_venue = Venue(
+                room,
+                venue.adapter,
+                venue.url,
+                venue.latitude,
+                venue.longitude,
+            )
+        shows.append(Show(title, when, item_venue, link, time_known=time_known))
+    return _dedupe(shows)
+
+
+def _strip_tags(value: str) -> str:
+    text = html.unescape(re.sub(r"<[^>]+>", " ", value))
+    return " ".join(text.split())
+
+
+def _nfl_start(raw: str, tz: tzinfo, today: date) -> tuple[datetime, bool] | None:
+    match = _NFL_DATE.match(raw.strip())
+    if match is None:
+        return None
+    try:
+        month = datetime.strptime(match.group("month").title(), "%b").month
+        day = int(match.group("day"))
+    except ValueError:
+        return None
+    year = today.year
+    try:
+        if date(year, month, day) < today:
+            year += 1
+        if match.group("time"):
+            clock = datetime.strptime(match.group("time").strip().upper(), "%I:%M %p").time()
+            return datetime.combine(date(year, month, day), clock, tzinfo=tz), True
+        return datetime(year, month, day, 20, 0, tzinfo=tz), False
+    except ValueError:
+        return None
+
+
+def _nfl_title(url: str, fallback: str, ctx: _Context) -> str:
+    try:
+        page = ctx.fetch_text(url)
+    except HTTPError:
+        return fallback
+    match = re.search(r"<title[^>]*>(.*?)</title>", page, re.DOTALL | re.IGNORECASE)
+    if match is None:
+        return fallback
+    return _strip_tags(match.group(1)) or fallback
+
+
 def _rss(venue: Venue, ctx: _Context) -> list[Show]:
     return _shows_from_rss(ctx.fetch_text(venue.url), venue, ctx.tz)
 
@@ -585,7 +817,9 @@ def _shows_from_rss(text: str, venue: Venue, tz: tzinfo) -> list[Show]:
             )
         shows.append(
             Show(
-                html.unescape(title),
+                _with_support(
+                    html.unescape(title), _child_text(item, "description") or ""
+                ),
                 when,
                 item_venue,
                 _child_text(item, "link"),
@@ -593,6 +827,24 @@ def _shows_from_rss(text: str, venue: Venue, tz: tzinfo) -> list[Show]:
             )
         )
     return _dedupe(shows)
+
+
+def _with_support(title: str, blurb: str) -> str:
+    """Append a "with X" support clause from an event blurb, when present."""
+    if not blurb:
+        return title
+    plain = _strip_tags(blurb)
+    for pattern in (_SUPPORT_KEYWORD, _SUPPORT_CAPITAL):
+        match = pattern.search(plain)
+        if match is None:
+            continue
+        acts = " ".join(match.group(1).split()).strip(" ,;:-")
+        acts = re.split(
+            r"\s+(?:show starts|doors|tickets)\b", acts, maxsplit=1, flags=re.IGNORECASE
+        )[0].strip(" ,;:-")
+        if acts and acts.casefold() not in title.casefold():
+            return f"{title} (with {acts})"
+    return title
 
 
 def _rss_start(item: ET.Element, tz: tzinfo) -> tuple[datetime, bool] | None:
@@ -1039,6 +1291,8 @@ _ADAPTERS = {
     "mrsmalls": _mrsmalls,
     "tribe": _tribe,
     "squarespace": _squarespace,
+    "capa": _capa,
+    "nfl-events": _nfl_events,
     "rss": _rss,
     "rss-rendered": _rss_rendered,
 }

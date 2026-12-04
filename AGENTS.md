@@ -40,7 +40,8 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
 - Providers compose: `--provider ticketmaster,feeds` (config `[provider] name`). `feeds` reads the
   gitignored `venues.txt` watchlist (`.example` tracked) with `wp-posts`, `promowest`,
   `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`, `tribe` (The Events Calendar REST),
-  `squarespace`, and `rss`/`rss-rendered` (Carbonhouse/Trust event feeds) adapters. Feed/rendered
+  `squarespace`, `capa` (CAPA/Tessitura REST), `nfl-events` (NFL club calendars), and
+  `rss`/`rss-rendered` (Carbonhouse/Trust event feeds) adapters. Feed/rendered
   responses are cached under `cache/feeds/` for an hour (`[cache] ttl_seconds`; `--refresh`
   bypasses), parsed JSON-LD event pages for a week.
 - Nearby-city travel lives in `[[travel]]` tables (gitignored `config.local.toml`); an event is kept

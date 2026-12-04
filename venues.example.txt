@@ -11,6 +11,8 @@
 #   mrsmalls       WordPress microdata on the per-room listing pages
 #   tribe          The Events Calendar REST API (/wp-json/tribe/events/v1/events)
 #   squarespace    Squarespace collection JSON (<collection>?format=json)
+#   capa           CAPA/Tessitura WordPress REST productions
+#   nfl-events     NFL club event calendar (stadium concerts; year is inferred)
 #   rss            an RSS/Event feed (Carbonhouse ev:startdate or a
 #                  Trust/Tessitura-style <datetime>/<date> + <venue>)
 #   rss-rendered   the same feed fetched through headless Chrome when the
@@ -31,5 +33,7 @@ Example Rendered Calendar | calendar-rendered | https://venue.example/calendar |
 Example Microdata Venue | mrsmalls | https://mrsmalls.com | 40.7128,-74.0060
 Example Calendar Venue | tribe | https://venue.example/wp-json/tribe/events/v1/events | 40.7128,-74.0060
 Example Squarespace Venue | squarespace | https://venue.example/events | 40.7128,-74.0060
+Example Tessitura Theatre | capa | https://venue.example/wp-json/wp/v2/tessi_production | 40.7128,-74.0060
+Example Stadium Calendar | nfl-events | https://venue.example/schedule/event-calendar | 40.7128,-74.0060
 Example RSS Venue | rss | https://venue.example/events/rss | 40.7128,-74.0060
 Example Rendered Feed | rss-rendered | https://venue.example/events/rss | 40.7128,-74.0060

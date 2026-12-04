@@ -751,3 +751,195 @@ class TestCalendarRendered(unittest.TestCase):
         self.assertFalse(events[0].time_known)
         self.assertEqual(events[0].start.month, 2)
         self.assertEqual(events[0].start.day, 18)
+
+
+CAPA_VENUE = Venue(
+    "NYC CAPA Hall",
+    "capa",
+    "https://venue.test/wp-json/wp/v2/tessi_production",
+    40.7128,
+    -74.0060,
+)
+
+
+def capa_item(title: str, body: str, link: str = "https://venue.test/productions/big-thief/"):
+    return {
+        "title": {"rendered": title},
+        "link": link,
+        "content": {"rendered": body},
+    }
+
+
+class TestCapa(unittest.TestCase):
+    def test_parses_date_time_and_room_from_body(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append((url, dict(params)))
+            if params["page"] == 1:
+                return [
+                    capa_item(
+                        "Big Thief",
+                        "<p>Thursday, May 6, 2027 | 7:00 PM</p>"
+                        '<h3 class="elementor-heading-title">NYC Test Theatre</h3>',
+                    )
+                ]
+            return []
+
+        provider = FeedsProvider([CAPA_VENUE], TZ, get=fake_get, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Big Thief")
+        self.assertEqual(events[0].venue, "NYC Test Theatre")
+        self.assertTrue(events[0].time_known)
+        self.assertEqual(
+            (events[0].start.year, events[0].start.month, events[0].start.day, events[0].start.hour),
+            (2027, 5, 6, 19),
+        )
+        self.assertEqual(calls[0][0], "https://venue.test/wp-json/wp/v2/tessi_production")
+        self.assertEqual(calls[0][1]["per_page"], "25")
+
+    def test_date_without_time_is_tba_and_falls_back_to_venue(self) -> None:
+        def fake_get(url, params):
+            return [capa_item("Big Thief", "<p>Saturday, March 6, 2027</p>")]
+
+        provider = FeedsProvider([CAPA_VENUE], TZ, get=fake_get, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertFalse(events[0].time_known)
+        self.assertEqual(events[0].start.hour, 20)
+        self.assertEqual(events[0].venue, "NYC CAPA Hall")
+
+    def test_pagination_stops_on_short_page(self) -> None:
+        pages = []
+
+        def fake_get(url, params):
+            pages.append(params["page"])
+            if params["page"] == 1:
+                return [
+                    capa_item(f"Artist {i}", "<p>May 6, 2027 | 7:00 PM</p>")
+                    for i in range(25)
+                ]
+            if params["page"] == 2:
+                return [capa_item("Big Thief", "<p>Friday, May 7, 2027</p>")]
+            return []
+
+        provider = FeedsProvider([CAPA_VENUE], TZ, get=fake_get, now=START, workers=2)
+        self.assertEqual(len(provider.upcoming("Big Thief", START, END)), 1)
+        self.assertEqual(pages[0], 1)
+        self.assertIn(2, pages)
+        # A short page ends the scan; later pages are not requested.
+        self.assertLessEqual(max(pages), 4)
+
+
+NFL_VENUE = Venue(
+    "NYC Stadium",
+    "nfl-events",
+    "https://venue.test/schedule/event-calendar",
+    40.7128,
+    -74.0060,
+)
+
+NFL_LISTING = """
+<div class="nfl-o-event-card">
+  <p class="nfl-o-event-card__date">Sat May 15 | 06:00 PM - 11:00 PM</p>
+  <div class="nfl-o-event-card__title"><a href="https://venue.test/schedule/event-calendar/big-thief"><p>News headline</p></a></div>
+  <div class="nfl-o-event-card__summary"><p>Big Thief is coming to NYC Stadium.</p></div>
+  <p class="nfl-o-event-card__location">NYC Stadium</p>
+</div>
+"""
+
+NFL_DETAIL = "<html><head><title>Big Thief is coming to NYC Stadium</title></head></html>"
+
+
+class TestNflEvents(unittest.TestCase):
+    def test_infers_year_parses_time_and_uses_detail_title(self) -> None:
+        calls = []
+
+        def fake_text(url):
+            calls.append(url)
+            if url.endswith("/event-calendar"):
+                return NFL_LISTING
+            return NFL_DETAIL
+
+        provider = FeedsProvider([NFL_VENUE], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Big Thief is coming to NYC Stadium")
+        self.assertEqual(
+            (events[0].start.year, events[0].start.month, events[0].start.day, events[0].start.hour),
+            (2027, 5, 15, 18),
+        )
+        self.assertTrue(events[0].time_known)
+        self.assertEqual(events[0].venue, "NYC Stadium")
+        self.assertEqual(events[0].url, "https://venue.test/schedule/event-calendar/big-thief")
+        self.assertEqual(
+            calls,
+            [
+                "https://venue.test/schedule/event-calendar",
+                "https://venue.test/schedule/event-calendar/big-thief",
+            ],
+        )
+
+    def test_year_rolls_forward_when_card_date_has_passed(self) -> None:
+        listing = NFL_LISTING.replace("Sat May 15", "Mon Jan 5")
+
+        def fake_text(url):
+            if url.endswith("/event-calendar"):
+                return listing
+            return NFL_DETAIL
+
+        provider = FeedsProvider([NFL_VENUE], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].start.year, 2027)
+
+    def test_falls_back_to_card_title_when_detail_page_fails(self) -> None:
+        listing = NFL_LISTING.replace("News headline", "Big Thief")
+
+        def fake_text(url):
+            if url.endswith("/event-calendar"):
+                return listing
+            raise HTTPError(404, url)
+
+        provider = FeedsProvider([NFL_VENUE], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Big Thief")
+
+
+class TestSupportActs(unittest.TestCase):
+    def test_rss_appends_support_acts_from_description(self) -> None:
+        feed = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:ev="http://purl.org/rss/1.0/modules/event/">
+  <channel>
+    <item>
+      <title>Noah Kahan</title>
+      <link>https://venue.test/events/noah</link>
+      <ev:startdate>2027-05-15T20:00:00Z</ev:startdate>
+      <ev:location>NYC RSS Arena</ev:location>
+      <description>&lt;p&gt;With Big Thief and The National.&lt;/p&gt;</description>
+    </item>
+  </channel>
+</rss>"""
+
+        provider = FeedsProvider([RSS_VENUE], TZ, fetch_text=lambda url: feed)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertIn("(with Big Thief and The National)", events[0].event_name)
+
+    def test_nfl_appends_support_acts_from_summary(self) -> None:
+        listing = NFL_LISTING.replace(
+            "Big Thief is coming to NYC Stadium.",
+            "Big Thief with special guests The National!",
+        )
+
+        def fake_text(url):
+            if url.endswith("/event-calendar"):
+                return listing
+            return NFL_DETAIL
+
+        provider = FeedsProvider([NFL_VENUE], TZ, fetch_text=fake_text, now=START, workers=1)
+        events = provider.upcoming("The National", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertIn("(with The National)", events[0].event_name)

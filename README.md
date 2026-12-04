@@ -64,6 +64,8 @@ name | adapter | url [| lat,lon]
 | `mrsmalls` | WordPress microdata on the per-room listing pages | multiple rooms per site |
 | `tribe` | The Events Calendar REST: `/wp-json/tribe/events/v1/events`, `title` + `start_date`/`all_day`/`url` | works on any Events Calendar site |
 | `squarespace` | Squarespace collection JSON: `<collection>?format=json`, `title` + `startDate` (epoch ms) + `fullUrl` | needs a structured events collection |
+| `capa` | CAPA/Tessitura WordPress REST (`/wp-json/wp/v2/tessi_production`); title, link, and the date/room in the rendered body | reads a Tessitura-backed theatre calendar |
+| `nfl-events` | NFL club event calendar cards (`__date`, detail link, `__location`); the card omits the year and its title is often a news headline | stadium concerts; the year is inferred and the detail page `<title>` is the lineup |
 | `rss` | RSS/Event feed: Carbonhouse `ev:startdate` or a Trust/Tessitura-style `<datetime>`/`<date>` + `<venue>` | date and room come from the feed; one feed can cover several theaters |
 | `rss-rendered` | the same feed fetched through headless Chrome | for hosts whose WAF 406s plain HTTP |
 

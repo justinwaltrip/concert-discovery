@@ -6,8 +6,9 @@ stays easy to edit. Each line:
     name | adapter | url [| lat,lon]
 
 Adapters name the site shape ("wp-posts", "promowest", "jsonld-listing",
-"jsonld-sitemap", "mrsmalls", "tribe", "squarespace", "rss"). Coordinates are
-optional; without them the radius filter cannot place the show.
+"jsonld-sitemap", "mrsmalls", "tribe", "squarespace", "capa", "nfl-events",
+"rss"). Coordinates are optional; without them the radius filter cannot place
+the show.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ ADAPTERS = (
     "mrsmalls",
     "tribe",
     "squarespace",
+    "capa",
+    "nfl-events",
     "rss",
     "rss-rendered",
 )
