@@ -8,5 +8,8 @@ dependencies = []
 [project.scripts]
 concert-discovery = "concert_discovery.__main__:main"
 
+[tool.setuptools.packages.find]
+include = ["concert_discovery*"]
+
 [tool.ruff]
 line-length = 100
