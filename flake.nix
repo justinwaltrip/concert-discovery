@@ -60,7 +60,11 @@
             pkgs.ruff
             pkgs.uv
             pkgs.gnumake
-          ];
+          ]
+          # Headless browser used by the *-rendered feed adapters. nixpkgs has
+          # no Chromium on Darwin; there the provider auto-detects the
+          # system Chrome/Chromium (or set CONCERT_DISCOVERY_BROWSER).
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.chromium ];
 
           shellHook = ''
             echo "concert-discovery dev shell — python $(python --version 2>&1 | cut -d' ' -f2)"
