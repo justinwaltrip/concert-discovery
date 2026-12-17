@@ -1,4 +1,4 @@
-.PHONY: test demo run clean link-local sone sone-stop sone-token
+.PHONY: test demo run clean link-local sync-local sone sone-stop sone-token
 
 test:
 	python3 -m unittest discover -s tests -v
@@ -22,6 +22,19 @@ link-local:
 	ln -sfn "$(LOCAL_DATA)/comedians.txt" comedians.txt
 	ln -sfn "$(LOCAL_DATA)/config.local.toml" config.local.toml
 	ln -sfn "../$(LOCAL_DATA)/fixtures/events.local.json" fixtures/events.local.json
+
+# Commit and push any changes in the private local-data checkout.
+sync-local:
+	@test -d "$(LOCAL_DATA)/.git" || { echo "no local data checkout at $(LOCAL_DATA)"; exit 0; }
+	@if [ -n "$$(git -C "$(LOCAL_DATA)" status --porcelain)" ]; then \
+		git -C "$(LOCAL_DATA)" add -A; \
+		git -C "$(LOCAL_DATA)" commit -q -m "Sync local data $$(date '+%Y-%m-%d %H:%M')"; \
+		echo "committed local data changes"; \
+	fi
+	@if [ -n "$$(git -C "$(LOCAL_DATA)" log origin/main..HEAD --oneline 2>/dev/null)" ]; then \
+		git -C "$(LOCAL_DATA)" pull --rebase --autostash -q && \
+		git -C "$(LOCAL_DATA)" push -q origin HEAD && echo "pushed local data"; \
+	fi
 
 # Sone in Docker (macOS hosts). Linux-only app; the container runs the amd64
 # build under Xvfb, republishes MCP on 5577, and exposes VNC on 5900.
