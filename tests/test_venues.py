@@ -55,6 +55,21 @@ class TestParseVenues(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_venues("X | wp-posts")
 
+    def test_parses_optional_kind(self) -> None:
+        text = """
+        Music Room | tribe | https://music.test/events | 40.7128,-74.0060
+        Example Comedy Club | tribe | https://comedy.test/events | 40.7128,-74.0060 | comedy
+        Comedy No Coords | tribe | https://comedy.test/events | | comedy
+        """
+        venues = parse_venues(text)
+        self.assertEqual([v.kind for v in venues], ["music", "comedy", "comedy"])
+        self.assertEqual(venues[1].name, "Example Comedy Club")
+        self.assertIsNone(venues[2].latitude)
+
+    def test_rejects_unknown_kind(self) -> None:
+        with self.assertRaises(ValueError):
+            parse_venues("X | tribe | https://example.com | 40.7,-74.0 | theatre")
+
 
 class TestWpPosts(unittest.TestCase):
     def test_title_parse(self) -> None:
@@ -94,6 +109,137 @@ class TestWpPosts(unittest.TestCase):
 
         provider = FeedsProvider([WP_POSTS_VENUE], TZ, get=fake_get)
         self.assertEqual(provider.upcoming("Taylor Swift", START, END), [])
+
+
+class TestComedians(unittest.TestCase):
+    def test_comedian_matches_title_at_comedy_venue(self) -> None:
+        comedy = Venue(
+            "Example Comedy Club",
+            "tribe",
+            "https://comedy.test/wp-json/tribe/events/v1/events",
+            40.7128,
+            -74.0060,
+            kind="comedy",
+        )
+        calls = []
+
+        def fake_get(url, params):
+            calls.append((url, dict(params)))
+            return {
+                "events": [
+                    {
+                        "title": "Joe Bartnick & Friends",
+                        "start_date": "2027-02-20 20:00:00",
+                        "all_day": False,
+                        "url": "https://comedy.test/event/joe/",
+                    },
+                    {
+                        "title": "Improv Jam",
+                        "start_date": "2027-03-01 19:30:00",
+                        "all_day": False,
+                    },
+                    {
+                        "title": "Joe Bartnick Late",
+                        "start_date": "2027-07-01 20:00:00",
+                        "all_day": False,
+                    },
+                ],
+                "total_pages": 1,
+            }
+
+        provider = FeedsProvider([comedy], TZ, get=fake_get)
+        events = provider.upcoming("Joe Bartnick", START, END, kind="comedy")
+        self.assertEqual([e.event_name for e in events], ["Joe Bartnick & Friends"])
+        self.assertEqual(events[0].artist, "Joe Bartnick")
+        self.assertEqual(events[0].kind, "comedy")
+        self.assertEqual(events[0].venue, "Example Comedy Club")
+        self.assertEqual(events[0].latitude, 40.7128)
+        self.assertEqual(events[0].url, "https://comedy.test/event/joe/")
+        # The comedy venue is skipped for music-artist matching, and the
+        # calendar is fetched only once per run.
+        self.assertEqual(provider.upcoming("Joe Bartnick", START, END), [])
+        self.assertEqual(provider.upcoming("Big Thief", START, END), [])
+        self.assertEqual(len(calls), 1)
+
+    def test_comedian_matches_show_at_music_or_theater_venue(self) -> None:
+        music = Venue(
+            "Music Room",
+            "tribe",
+            "https://music.test/wp-json/tribe/events/v1/events",
+            40.7128,
+            -74.0060,
+        )
+
+        def fake_get(url, params):
+            return {
+                "events": [
+                    {"title": "John Mulaney: Live", "start_date": "2027-02-20 20:00:00"},
+                    {"title": "Big Thief", "start_date": "2027-02-20 20:00:00"},
+                ],
+                "total_pages": 1,
+            }
+
+        provider = FeedsProvider([music], TZ, get=fake_get)
+        comedy_events = provider.upcoming("John Mulaney", START, END, kind="comedy")
+        self.assertEqual(len(comedy_events), 1)
+        self.assertEqual(comedy_events[0].kind, "comedy")
+        music_events = provider.upcoming("Big Thief", START, END, kind="music")
+        self.assertEqual(len(music_events), 1)
+        self.assertEqual(music_events[0].kind, "music")
+
+    def test_item_venue_keeps_comedy_kind(self) -> None:
+        comedy = Venue(
+            "Comedy Hall",
+            "rss",
+            "https://comedy.test/events/rss",
+            40.7128,
+            -74.0060,
+            kind="comedy",
+        )
+        feed = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:ev="http://purl.org/rss/1.0/modules/event/">
+  <channel>
+    <item>
+      <title>House Showcase</title>
+      <link>https://comedy.test/events/showcase</link>
+      <ev:startdate>2027-02-16T20:00:00Z</ev:startdate>
+      <ev:location>Comedy Hall Annex</ev:location>
+    </item>
+  </channel>
+</rss>"""
+        provider = FeedsProvider([comedy], TZ, fetch_text=lambda url: feed)
+        # Sub-room keeps the row's comedy kind, so music matching still skips it.
+        self.assertEqual(provider.upcoming("House Showcase", START, END), [])
+        events = provider.upcoming("House Showcase", START, END, kind="comedy")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].venue, "Comedy Hall Annex")
+        self.assertEqual(events[0].kind, "comedy")
+
+    def test_tribute_comedian_title_is_rejected(self) -> None:
+        comedy = Venue(
+            "Example Comedy Club",
+            "tribe",
+            "https://comedy.test/wp-json/tribe/events/v1/events",
+            40.7128,
+            -74.0060,
+            kind="comedy",
+        )
+
+        def fake_get(url, params):
+            return {
+                "events": [
+                    {
+                        "title": "A Tribute to John Mulaney",
+                        "start_date": "2027-02-20 20:00:00",
+                    }
+                ],
+                "total_pages": 1,
+            }
+
+        provider = FeedsProvider([comedy], TZ, get=fake_get)
+        self.assertEqual(
+            provider.upcoming("John Mulaney", START, END, kind="comedy"), []
+        )
 
 
 class TestPromowest(unittest.TestCase):

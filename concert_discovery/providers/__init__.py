@@ -24,10 +24,12 @@ class CompositeProvider:
         self.providers = providers
         self.name = "+".join(p.name for p in providers)
 
-    def upcoming(self, artist: str, start: datetime, end: datetime) -> list[Event]:
+    def upcoming(
+        self, artist: str, start: datetime, end: datetime, *, kind: str = "music"
+    ) -> list[Event]:
         events: list[Event] = []
         for provider in self.providers:
-            events.extend(provider.upcoming(artist, start, end))
+            events.extend(provider.upcoming(artist, start, end, kind=kind))
         return events
 
 

@@ -69,9 +69,38 @@ class TestRender(unittest.TestCase):
         self.assertIn("DTSTART;VALUE=DATE:20260101", ics)
         self.assertIn("DTEND;VALUE=DATE:20260102", ics)
 
+    def test_comedy_event_is_labeled_and_categorized(self) -> None:
+        cfg = make_cfg()
+        event = Event(
+            artist="Example Headliner",
+            event_name="Example Headliner",
+            start=NOW,
+            venue="Example Comedy Club",
+            latitude=40.7128,
+            longitude=-74.0060,
+            source="feeds",
+            kind="comedy",
+        )
+        md = render_markdown([event], cfg, now=NOW, provider="feeds")
+        self.assertIn("**Example Headliner** (comedy)", md)
+        ics = render_ics([event], cfg, now=NOW)
+        self.assertIn("CATEGORIES:Comedy", ics)
+
     def test_empty_markdown(self) -> None:
         md = render_markdown([], make_cfg(), now=NOW, provider="fixture")
         self.assertIn("No upcoming shows", md)
+
+
+class TestFixtureComedians(unittest.TestCase):
+    def test_comedy_fixture_only_matches_when_asked_for_comedy(self) -> None:
+        from concert_discovery.providers.fixture import FixtureProvider
+
+        provider = FixtureProvider(Path(__file__).resolve().parent.parent / "fixtures/events.json", make_cfg().home.tz)
+        self.assertEqual(provider.upcoming("Example Headliner", NOW, NOW), [])
+        events = provider.upcoming("Example Headliner", NOW, NOW, kind="comedy")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].kind, "comedy")
+        self.assertEqual(events[0].event_name, "Example Headliner")
 
 
 class TestEndToEnd(unittest.TestCase):
@@ -87,6 +116,9 @@ class TestEndToEnd(unittest.TestCase):
             (tmp_path / "artists.txt").write_text(
                 "[justin]\nPhoebe Bridgers\nBig Thief\n", encoding="utf-8"
             )
+            (tmp_path / "comedians.txt").write_text(
+                "[shared]\nExample Headliner\n", encoding="utf-8"
+            )
             (tmp_path / "config.toml").write_text(
                 """
 [home]
@@ -101,6 +133,7 @@ window_days = 120
 
 [files]
 artists = "artists.txt"
+comedians = "comedians.txt"
 out_dir = "out"
 cache_dir = "cache"
 fixtures = "fixtures/events.json"
@@ -120,9 +153,13 @@ fixtures = "fixtures/events.json"
             text = md_files[0].read_text(encoding="utf-8")
             self.assertIn("Phoebe Bridgers", text)
             self.assertIn("Big Thief", text)
+            # Comedy fixtures match the curated comedians list, not artists.txt.
+            self.assertIn("Example Headliner", text)
+            self.assertIn("(comedy)", text)
             # Taylor Swift is ~306 km away, so the demo must exclude her.
             self.assertNotIn("Taylor Swift", text)
-            self.assertTrue((out / "concerts.ics").exists())
+            ics = (out / "concerts.ics").read_text(encoding="utf-8")
+            self.assertIn("CATEGORIES:Comedy", ics)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,9 @@ Fixture entries are relative to "today" so the demo never goes stale:
       "lon": -73.9474,
       "url": "https://example.com/..."
     }
+
+Entries with ``"kind": "comedy"`` mirror comedy venue shows: they are matched
+against the curated comedians list instead of the music artists list.
 """
 
 from __future__ import annotations
@@ -41,30 +44,40 @@ class FixtureProvider:
         base = today or datetime.now(tz)
         self._today = base.date()
 
-    def upcoming(self, artist: str, start: datetime, end: datetime) -> list[Event]:
+    def upcoming(
+        self, artist: str, start: datetime, end: datetime, *, kind: str = "music"
+    ) -> list[Event]:
         events: list[Event] = []
         for item in self._raw:
+            if _kind(item) != kind:
+                continue
             if not names_match(artist, item.get("artist", "")):
                 continue
-            try:
-                hh, mm = (int(x) for x in item.get("time", "20:00").split(":"))
-            except ValueError:
-                hh, mm = 20, 0
-            day = self._today + timedelta(days=int(item.get("offset_days", 0)))
-            when = datetime.combine(day, time(hh, mm), tzinfo=self._tz)
-            events.append(
-                Event(
-                    artist=artist,
-                    event_name=item.get("event_name", artist),
-                    start=when,
-                    venue=item.get("venue"),
-                    city=item.get("city"),
-                    region=item.get("region"),
-                    country=item.get("country"),
-                    latitude=item.get("lat"),
-                    longitude=item.get("lon"),
-                    url=item.get("url"),
-                    source=self.name,
-                )
-            )
+            events.append(self._event(item, artist, kind))
         return events
+
+    def _event(self, item: dict, artist: str, kind: str) -> Event:
+        try:
+            hh, mm = (int(x) for x in item.get("time", "20:00").split(":"))
+        except ValueError:
+            hh, mm = 20, 0
+        day = self._today + timedelta(days=int(item.get("offset_days", 0)))
+        when = datetime.combine(day, time(hh, mm), tzinfo=self._tz)
+        return Event(
+            artist=artist,
+            event_name=item.get("event_name", artist),
+            start=when,
+            venue=item.get("venue"),
+            city=item.get("city"),
+            region=item.get("region"),
+            country=item.get("country"),
+            latitude=item.get("lat"),
+            longitude=item.get("lon"),
+            url=item.get("url"),
+            source=self.name,
+            kind=kind,
+        )
+
+
+def _kind(item: dict) -> str:
+    return str(item.get("kind") or "music")

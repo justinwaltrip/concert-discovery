@@ -78,6 +78,20 @@
     "url": "https://example.com/tickets/taylor-swift"
   },
   {
+    "artist": "Example Headliner",
+    "event_name": "Example Headliner",
+    "kind": "comedy",
+    "offset_days": 9,
+    "time": "19:30",
+    "venue": "Example Comedy Club",
+    "city": "New York",
+    "region": "NY",
+    "country": "United States",
+    "lat": 40.7308,
+    "lon": -73.9975,
+    "url": "https://example.com/tickets/example-headliner"
+  },
+  {
     "artist": "Radiohead",
     "event_name": "Radiohead",
     "offset_days": 90,

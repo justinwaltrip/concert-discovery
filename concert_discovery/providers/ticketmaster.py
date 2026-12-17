@@ -28,11 +28,13 @@ class TicketmasterProvider:
         self.size = size
         self._limiter = make_limiter(min_interval)
 
-    def upcoming(self, artist: str, start: datetime, end: datetime) -> list[Event]:
+    def upcoming(
+        self, artist: str, start: datetime, end: datetime, *, kind: str = "music"
+    ) -> list[Event]:
         params = {
             "apikey": self.api_key,
             "keyword": artist,
-            "classificationName": "music",
+            "classificationName": "comedy" if kind == "comedy" else "music",
             "startDateTime": _tm_time(start),
             "endDateTime": _tm_time(end),
             "size": self.size,
@@ -51,24 +53,24 @@ class TicketmasterProvider:
             if exc.status == 429:
                 raise HTTPError(exc.status, exc.url, "Ticketmaster rate limit hit (429).") from exc
             raise
-        return parse_events(data, artist)
+        return parse_events(data, artist, kind=kind)
 
 
 def _tm_time(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def parse_events(data: Any, artist: str) -> list[Event]:
+def parse_events(data: Any, artist: str, *, kind: str = "music") -> list[Event]:
     events: list[Event] = []
     raw_events = (data or {}).get("_embedded", {}).get("events", [])
     for raw in raw_events:
-        parsed = _parse_event(raw, artist)
+        parsed = _parse_event(raw, artist, kind)
         if parsed is not None:
             events.append(parsed)
     return events
 
 
-def _parse_event(raw: dict, artist: str) -> Event | None:
+def _parse_event(raw: dict, artist: str, kind: str = "music") -> Event | None:
     name = raw.get("name", "")
     if is_tribute(name):
         return None
@@ -105,6 +107,7 @@ def _parse_event(raw: dict, artist: str) -> Event | None:
         longitude=_to_float(location.get("longitude")),
         url=raw.get("url"),
         source="ticketmaster",
+        kind=kind,
     )
 
 

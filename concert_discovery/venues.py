@@ -3,12 +3,14 @@
 `venues.txt` is a hand-curated, pipe-separated text file (gitignored) so it
 stays easy to edit. Each line:
 
-    name | adapter | url [| lat,lon]
+    name | adapter | url [| lat,lon [| kind]]
 
 Adapters name the site shape ("wp-posts", "promowest", "jsonld-listing",
 "jsonld-sitemap", "mrsmalls", "tribe", "squarespace", "capa", "nfl-events",
 "rss"). Coordinates are optional; without them the radius filter cannot place
-the show.
+the show. ``kind`` defaults to "music" (the room is searched for tracked
+music artists); use "comedy" to mark a comedy room, which is searched for
+tracked comedians instead.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ ADAPTERS = (
     "rss",
     "rss-rendered",
 )
+KINDS = ("music", "comedy")
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +43,7 @@ class Venue:
     url: str
     latitude: float | None = None
     longitude: float | None = None
+    kind: str = "music"
 
 
 def parse_venues(text: str) -> list[Venue]:
@@ -51,7 +55,7 @@ def parse_venues(text: str) -> list[Venue]:
         parts = [p.strip() for p in line.split("|")]
         if len(parts) < 3:
             raise ValueError(
-                f"venues line {lineno}: expected 'name | adapter | url [| lat,lon]'"
+                f"venues line {lineno}: expected 'name | adapter | url [| lat,lon [| kind]]'"
             )
         name, adapter, url = parts[:3]
         if not name or not url:
@@ -64,7 +68,15 @@ def parse_venues(text: str) -> list[Venue]:
         lat = lon = None
         if len(parts) >= 4 and parts[3]:
             lat, lon = _parse_coords(parts[3], lineno)
-        venues.append(Venue(name=name, adapter=adapter, url=url, latitude=lat, longitude=lon))
+        kind = parts[4] if len(parts) >= 5 and parts[4] else "music"
+        if kind not in KINDS:
+            raise ValueError(
+                f"venues line {lineno}: unknown kind {kind!r} "
+                f"(expected one of: {', '.join(KINDS)})"
+            )
+        venues.append(
+            Venue(name=name, adapter=adapter, url=url, latitude=lat, longitude=lon, kind=kind)
+        )
     return venues
 
 

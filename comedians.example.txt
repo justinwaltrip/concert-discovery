@@ -1,0 +1,19 @@
+# Example comedian list. Copy to `comedians.txt` (gitignored) and edit.
+#
+# Same format as artists.txt: one comedian per line, blank lines and lines
+# starting with '#' ignored. Group names under [section] headings if useful;
+# sections are just for your reference and are not used by the filter.
+# Comedians are matched by name against venue calendars (and Ticketmaster's
+# comedy classification when a key is set).
+
+[justin]
+John Mulaney
+Taylor Tomlinson
+Nate Bargatze
+
+[marissa]
+Ali Wong
+Hasan Minhaj
+
+[shared]
+Tig Notaro

@@ -21,6 +21,7 @@ class Event:
     longitude: float | None = None
     url: str | None = None
     source: str = ""
+    kind: str = "music"
     time_known: bool = True
     # Set by select_events: nearest qualifying home/travel place.
     near_label: str | None = None

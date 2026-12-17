@@ -262,9 +262,15 @@ class FeedsProvider:
         )
         self._shows: list[Show] | None = None
 
-    def upcoming(self, artist: str, start: datetime, end: datetime) -> list[Event]:
+    def upcoming(
+        self, artist: str, start: datetime, end: datetime, *, kind: str = "music"
+    ) -> list[Event]:
         events: list[Event] = []
         for show in self._load():
+            # Music artists only match music rooms; comedians match comedy
+            # rooms and theaters/music rooms that book touring comics.
+            if kind == "music" and show.venue.kind != "music":
+                continue
             if show.start < start or show.start > end:
                 continue
             if not names_match(artist, show.title):
@@ -280,6 +286,7 @@ class FeedsProvider:
                     longitude=show.venue.longitude,
                     url=show.url,
                     source=self.name,
+                    kind=kind,
                 )
             )
         return events
@@ -653,6 +660,7 @@ def _capa(venue: Venue, ctx: _Context) -> list[Show]:
                     venue.url,
                     venue.latitude,
                     venue.longitude,
+                    venue.kind,
                 )
             shows.append(
                 Show(
@@ -739,6 +747,7 @@ def _nfl_events(venue: Venue, ctx: _Context) -> list[Show]:
                 venue.url,
                 venue.latitude,
                 venue.longitude,
+                venue.kind,
             )
         shows.append(Show(title, when, item_venue, link, time_known=time_known))
     return _dedupe(shows)
@@ -814,6 +823,7 @@ def _shows_from_rss(text: str, venue: Venue, tz: tzinfo) -> list[Show]:
                 venue.url,
                 venue.latitude,
                 venue.longitude,
+                venue.kind,
             )
         shows.append(
             Show(

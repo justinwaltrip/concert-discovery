@@ -45,7 +45,9 @@ def render_markdown(
     lines.append("")
 
     if not events:
-        lines.append("No upcoming shows found for your artists in this window/radius.")
+        lines.append(
+            "No upcoming shows found for your artists or comedians in this window/radius."
+        )
         lines.append("")
         return "\n".join(lines)
 
@@ -66,6 +68,8 @@ def render_markdown(
             dist = f"{event.near_km:.0f} km"
 
         title = f"**{event.artist}**"
+        if event.kind == "comedy":
+            title += " (comedy)"
         if event.event_name and event.event_name.casefold() != event.artist.casefold():
             title += f" — {event.event_name}"
         detail = f"{_fmt_time(event, cfg)} · {event.place()} · {dist}"
@@ -116,6 +120,8 @@ def render_ics(events: list[Event], cfg: Config, *, now: datetime) -> str:
                 f"DESCRIPTION:{_ics_escape(desc)}",
             ]
         )
+        if event.kind == "comedy":
+            out.append("CATEGORIES:Comedy")
         if event.url:
             out.append(f"URL:{_ics_escape(event.url)}")
         out.append("END:VEVENT")

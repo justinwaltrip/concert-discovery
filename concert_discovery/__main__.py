@@ -20,10 +20,11 @@ from .sone import SoneClient, SoneError
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="concert-discovery",
-        description="Upcoming concerts near home for a hand-curated artist list.",
+        description="Upcoming concerts and comedy near home for hand-curated lists.",
     )
     p.add_argument("--config", default="config.toml", help="config file (default: config.toml)")
     p.add_argument("--artists", help="artist list file (overrides config)")
+    p.add_argument("--comedians", help="comedian list file (overrides config)")
     p.add_argument("--out", help="output directory (overrides config)")
     p.add_argument("--venues", help="venue watchlist file (overrides config)")
     p.add_argument(
@@ -75,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
         include_local=not args.demo,
     )
     artists_path = args.artists or cfg.artists_path
+    comedians_path = args.comedians or cfg.comedians_path
     if args.venues:
         cfg.venues_path = args.venues
     out_dir = Path(args.out or cfg.out_dir)
@@ -104,8 +106,16 @@ def main(argv: list[str] | None = None) -> int:
 
     artists = load_artists(artists_path)
     names = unique_names(artists)
-    if not names:
-        print(f"No artists found in {artists_path}", file=sys.stderr)
+
+    comedians_file = Path(comedians_path)
+    if args.comedians and not comedians_file.exists():
+        print(f"Comedians file not found: {comedians_file}", file=sys.stderr)
+        return 2
+    comedians = load_artists(comedians_file) if comedians_file.exists() else []
+    comedian_names = unique_names(comedians)
+
+    if not names and not comedian_names:
+        print(f"No artists found in {artists_path} and no comedians in {comedians_path}", file=sys.stderr)
         return 2
 
     provider = build_provider(cfg, force_fixture=args.demo, refresh=args.refresh)
@@ -118,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     if resolve_mbids is None:
         resolve_mbids = not args.demo and "ticketmaster" in provider.name
     resolver = None
-    if resolve_mbids:
+    if resolve_mbids and names:
         resolver = MusicBrainzResolver(
             Path(cfg.cache_dir) / "musicbrainz.json",
             user_agent=cfg.user_agent,
@@ -138,11 +148,17 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {name} -> MBID {resolved.mbid} ({resolved.canonical_name})", file=sys.stderr)
             else:
                 print(f"  {name} -> no MBID match (querying by name)", file=sys.stderr)
-        found = provider.upcoming(query_name, now, end)
+        found = provider.upcoming(query_name, now, end, kind="music")
         print(f"  {name}: {len(found)} raw result(s)", file=sys.stderr)
         events.extend(found)
 
     events = assign_best_artist(events, names)
+    comedy_events = []
+    for name in comedian_names:
+        found = provider.upcoming(name, now, end, kind="comedy")
+        print(f"  {name}: {len(found)} raw result(s) (comedy)", file=sys.stderr)
+        comedy_events.extend(found)
+    events.extend(assign_best_artist(comedy_events, comedian_names))
     selected = select_events(
         events,
         cfg.home,

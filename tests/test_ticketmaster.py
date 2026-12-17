@@ -67,6 +67,11 @@ class TestTicketmasterParse(unittest.TestCase):
     def test_empty_payload(self) -> None:
         self.assertEqual(parse_events({}, "X"), [])
 
+    def test_comedy_kind_is_propagated(self) -> None:
+        events = parse_events(SAMPLE, "Phoebe Bridgers", kind="comedy")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].kind, "comedy")
+
 
 if __name__ == "__main__":
     unittest.main()

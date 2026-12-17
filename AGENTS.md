@@ -37,6 +37,12 @@ Python 3.11+ (uses `tomllib`). No third-party runtime dependencies. Outputs go t
   (`sone-container/`, `make sone` → MCP on 5577, VNC on 5900). It has no headless mode: the MCP server
   starts inside the GUI process after a Tidal login. See README's "Running Sone on macOS".
 
+- Venue watchlist rows are `name | adapter | url [| lat,lon [| kind]]`; `kind` is
+  `music` (default, searched for `artists.txt`) or `comedy` (searched for `comedians.txt`,
+  skipped for music matching). Comedians are curated like artists in gitignored
+  `comedians.txt` (tracked `comedians.example.txt`), matched by name against all watched
+  calendars, and labeled `(comedy)` in the digest/.ics. Providers take a `kind="music"|"comedy"`
+  argument on `upcoming()`.
 - Providers compose: `--provider ticketmaster,feeds` (config `[provider] name`). `feeds` reads the
   gitignored `venues.txt` watchlist (`.example` tracked) with `wp-posts`, `promowest`,
   `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`, `tribe` (The Events Calendar REST),

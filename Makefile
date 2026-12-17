@@ -19,6 +19,7 @@ link-local:
 	@test -d "$(LOCAL_DATA)" || { echo "missing $(LOCAL_DATA); clone justinwaltrip/concert-discovery-local there"; exit 1; }
 	ln -sfn "$(LOCAL_DATA)/venues.txt" venues.txt
 	ln -sfn "$(LOCAL_DATA)/artists.txt" artists.txt
+	ln -sfn "$(LOCAL_DATA)/comedians.txt" comedians.txt
 	ln -sfn "$(LOCAL_DATA)/config.local.toml" config.local.toml
 	ln -sfn "../$(LOCAL_DATA)/fixtures/events.local.json" fixtures/events.local.json
 

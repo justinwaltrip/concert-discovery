@@ -50,6 +50,7 @@ class Config:
     search: Search = field(default_factory=Search)
     provider: str = "feeds"
     artists_path: str = "artists.txt"
+    comedians_path: str = "comedians.txt"
     venues_path: str = "venues.txt"
     out_dir: str = "out"
     cache_dir: str = "cache"
@@ -115,6 +116,7 @@ def load_config(
         search=search,
         provider=provider or data.get("provider", {}).get("name", "ticketmaster"),
         artists_path=files.get("artists", "artists.txt"),
+        comedians_path=files.get("comedians", "comedians.txt"),
         venues_path=files.get("venues", "venues.txt"),
         out_dir=files.get("out_dir", "out"),
         cache_dir=files.get("cache_dir", "cache"),

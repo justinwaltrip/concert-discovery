@@ -16,6 +16,8 @@ Stdlib-only Python (no third-party deps). Pipeline:
 
 `artists.txt → MusicBrainz (name → MBID, cached) → providers (Ticketmaster and/or venue feeds) → radius + window filter (home + travel cities) → Markdown digest + .ics`
 
+`comedians.txt` uses the same venue-feed matching (and Ticketmaster's `comedy` classification when a key is set) and merges into the same digest/`.ics`, labeled `(comedy)`.
+
 ```sh
 make test                              # unit tests
 make demo                              # offline fixtures, no API key
@@ -37,7 +39,7 @@ SONE_MCP_URL=... python3 -m concert_discovery --sync-sone --demo
 Sone is Linux-only, so on macOS the client talks to it inside Docker: `make sone` (details under
 "Running Sone on macOS" below).
 
-Layout: `concert_discovery/` (package), `artists.example.txt` (tracked template; copy to `artists.txt` — gitignored — and edit), `venues.example.txt` (tracked venue-watchlist template; copy to `venues.txt` — gitignored), `config.toml` (home + travel cities + radius + window), `fixtures/events.json` (generic demo data, dates relative to today) plus optional gitignored `fixtures/events.local.json` for personal events (merged over the demo set), `tests/`.
+Layout: `concert_discovery/` (package), `artists.example.txt` (tracked template; copy to `artists.txt` — gitignored — and edit), `comedians.example.txt` (same, for `comedians.txt`), `venues.example.txt` (tracked venue-watchlist template; copy to `venues.txt` — gitignored), `config.toml` (home + travel cities + radius + window), `fixtures/events.json` (generic demo data, dates relative to today) plus optional gitignored `fixtures/events.local.json` for personal events (merged over the demo set), `tests/`.
 
 Caveats: venue feeds are public web pages (no key) but site-specific adapters that can change without notice; each calendar is fetched once per run and matched locally. Ticketmaster is now company/partner-gated (free self-serve developer accounts are no longer available), so it is optional and skipped with a warning when no key is set. Finding no shows is normal for a pop-heavy list: club and mid-size rooms book indie/rock acts, while large rooms are covered by their own RSS/JSON calendars when they publish one (otherwise arena tours still live behind Ticketmaster/AXS). MusicBrainz is keyless but rate-limited (~1 req/s) and 503s under load (retried); feeds-only runs skip MBID lookups entirely (they are only needed for Ticketmaster's keyword search), so a normal run takes seconds. Real home location goes in **`config.local.toml`** (gitignored, deep-merged over `config.toml`); the tracked `[home]` is only a placeholder. `--demo` ignores the local override so fixtures always work.
 
@@ -50,7 +52,7 @@ publish to their own calendar, including date-only posts and PromoWest/AXS dates
 `venues.txt` (gitignored; start from `venues.example.txt`) is pipe-separated:
 
 ```text
-name | adapter | url [| lat,lon]
+name | adapter | url [| lat,lon [| kind]]
 ```
 
 | Adapter | Site shape | Notes |
@@ -97,6 +99,31 @@ dependency is added.
 
 Still open: Squarespace venues whose calendars are text blocks rather than a
 structured collection, and Wix sites with no event sitemap.
+
+## Comedians (built 2026-12-16)
+
+Comedians work like artists: curate a list in gitignored `comedians.txt`
+(start from `comedians.example.txt`, same sections/comments format as
+`artists.txt`; override the path with `--comedians` or `[files] comedians`),
+and the pipeline searches venue calendars for those names.
+
+- Mark dedicated comedy rooms with the optional last field `| comedy` in
+  `venues.txt` (default is `music`). Comedy rooms are skipped for music-artist
+  matches; comedians are matched against all watched calendars, so a touring
+  comic at a theater or music room is caught too.
+- Matching uses the same token-aware name matcher as music (so `Joe Bartnick`
+  matches `Joe Bartnick & Friends`, and tribute/cover filtering still applies).
+- Comedy events are labeled `(comedy)` in the Markdown digest and get
+  `CATEGORIES:Comedy` in `concerts.ics`. They share the same date window,
+  home/travel radii, dedupe, and feed cache as concerts.
+- Ticketmaster (when a key is configured) searches comedians with
+  `classificationName=comedy`; venue feeds handle the keyless path.
+- `--demo` includes one NYC placeholder comedy fixture (`fixtures/events.json`)
+  matched against a comedian in the list.
+
+```sh
+python3 -m concert_discovery --comedians comedians.txt
+```
 
 ## Travel cities
 
@@ -191,6 +218,7 @@ end-to-end on macOS: `--sone-print` returned 70 favorite artists.
 - [x] Etix/indie coverage — venue feed provider with `wp-posts`, `promowest`, `jsonld-listing`, `jsonld-sitemap`, `mrsmalls`, `tribe`, `squarespace`, `rss`; Squarespace/Wix rooms without structured event data still open
 - [x] Large-room coverage — `rss`/`rss-rendered` adapters read arena/theater event feeds; JS-only casino calendars still need a bespoke adapter
 - [x] Travel — `[[travel]]` places in `config.local.toml` (a nearby city enabled), per-place radius
+- [x] Local comedy — curated `comedians.txt` matched against venue feeds (and Ticketmaster `comedy`); `| comedy` marks a comedy room in `venues.txt`
 - [ ] Optional next: `launchd`/cron schedule, and consider `.ics` push vs. note-only
 - [ ] Matching aliases from MusicBrainz (e.g. `half alive` → `half·alive`) still unpulled
 

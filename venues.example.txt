@@ -1,7 +1,7 @@
 # Venue watchlist template. Copy to `venues.txt` (gitignored) and replace the
 # example rows with the rooms you actually follow.
 #
-# Format: name | adapter | url [| lat,lon]
+# Format: name | adapter | url [| lat,lon [| kind]]
 #   wp-posts       WordPress REST posts, title "Artist ∙ Date"
 #   promowest      PromoWest JSON API (rooms in the PromoWest/AXS network)
 #   jsonld-listing a listing page linking to event pages with JSON-LD
@@ -19,6 +19,9 @@
 #                  host blocks plain HTTP
 #   lat,lon        optional but recommended; without coordinates the radius
 #                  filter cannot place the show.
+#   kind           optional; defaults to "music" (searched for artists in
+#                  artists.txt). Use "comedy" to mark a comedy room, which is
+#                  searched for names in comedians.txt instead.
 #
 # Inspect a venue's site to pick the matching adapter. Real watchlists and
 # coordinates stay in the gitignored venues.txt.
@@ -37,3 +40,4 @@ Example Tessitura Theatre | capa | https://venue.example/wp-json/wp/v2/tessi_pro
 Example Stadium Calendar | nfl-events | https://venue.example/schedule/event-calendar | 40.7128,-74.0060
 Example RSS Venue | rss | https://venue.example/events/rss | 40.7128,-74.0060
 Example Rendered Feed | rss-rendered | https://venue.example/events/rss | 40.7128,-74.0060
+Example Comedy Club | tribe | https://venue.example/wp-json/tribe/events/v1/events | 40.7128,-74.0060 | comedy
