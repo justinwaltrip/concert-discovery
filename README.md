@@ -68,6 +68,7 @@ name | adapter | url [| lat,lon [| kind]]
 | `squarespace` | Squarespace collection JSON: `<collection>?format=json`, `title` + `startDate` (epoch ms) + `fullUrl` | needs a structured events collection |
 | `capa` | CAPA/Tessitura WordPress REST (`/wp-json/wp/v2/tessi_production`); title, link, and the date/room in the rendered body | reads a Tessitura-backed theatre calendar |
 | `nfl-events` | NFL club event calendar cards (`__date`, detail link, `__location`); the card omits the year and its title is often a news headline | stadium concerts; the year is inferred and the detail page `<title>` is the lineup |
+| `opendate` | Opendate public venue listing cards: title, date, `Show:` time, ticket link; follows `rel="next"` `?page=N` pagination | often embedded in Wix/Eventbrite venue sites; time falls back to TBA when only doors are listed |
 | `rss` | RSS/Event feed: Carbonhouse `ev:startdate` or a Trust/Tessitura-style `<datetime>`/`<date>` + `<venue>` | date and room come from the feed; one feed can cover several theaters |
 | `rss-rendered` | the same feed fetched through headless Chrome | for hosts whose WAF 406s plain HTTP |
 
@@ -98,7 +99,8 @@ browser logs a per-venue error and the rest of the run continues. No Python
 dependency is added.
 
 Still open: Squarespace venues whose calendars are text blocks rather than a
-structured collection, and Wix sites with no event sitemap.
+structured collection, and Wix sites with neither an event sitemap nor an
+Opendate venue listing.
 
 ## Comedians (built 2026-12-16)
 

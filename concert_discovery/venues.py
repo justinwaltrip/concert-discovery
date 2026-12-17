@@ -7,7 +7,7 @@ stays easy to edit. Each line:
 
 Adapters name the site shape ("wp-posts", "promowest", "jsonld-listing",
 "jsonld-sitemap", "mrsmalls", "tribe", "squarespace", "capa", "nfl-events",
-"rss"). Coordinates are optional; without them the radius filter cannot place
+"opendate", "rss"). Coordinates are optional; without them the radius filter cannot place
 the show. ``kind`` defaults to "music" (the room is searched for tracked
 music artists); use "comedy" to mark a comedy room, which is searched for
 tracked comedians instead.
@@ -30,6 +30,7 @@ ADAPTERS = (
     "squarespace",
     "capa",
     "nfl-events",
+    "opendate",
     "rss",
     "rss-rendered",
 )

@@ -27,6 +27,9 @@ Supported site shapes (verified 2026-12-04):
   performance date and room are read from the rendered body.
 - ``nfl-events``  — an NFL club event calendar (stadium concerts), where each
   card carries a date, detail link, and room.
+- ``opendate``    — an Opendate public venue listing (often embedded in a
+  Wix/Eventbrite venue site): event cards carry title, date, show time, and
+  ticket link; follows ``rel="next"`` pagination.
 - ``rss``         — an RSS/Event feed (Carbonhouse ``ev:startdate`` or a
   Culture/Tessitura-style ``<datetime>``/``<date>`` + ``<venue>``).
 - ``rss-rendered``— the same feed fetched through headless Chrome when the
@@ -65,6 +68,16 @@ GetText = Callable[[str], str]
 
 _TITLE_SEP = re.compile(r"\s*[∙•·]\s*")
 _TIME_FORMATS = ("%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y")
+_OPENDATE_CARD = re.compile(r"class=['\"][^'\"]*\bconfirm-card\b[^'\"]*['\"]")
+_OPENDATE_TITLE = re.compile(
+    r"<a\b[^>]*\bhref=[\"']([^\"']+)[\"'][^>]*>\s*<strong\b[^>]*>(.*?)</strong>",
+    re.DOTALL | re.IGNORECASE,
+)
+_OPENDATE_DATE = re.compile(
+    r"<p\b[^>]*\bpublic-listing-date\b[^>]*>(.*?)</p>", re.DOTALL | re.IGNORECASE
+)
+_OPENDATE_SHOW_TIME = re.compile(r"\bShow:\s*(\d{1,2}:\d{2}\s*[AP]M)", re.IGNORECASE)
+_OPENDATE_REL_NEXT = re.compile(r"\brel=[\"']next[\"']", re.IGNORECASE)
 _LD_JSON = re.compile(
     r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.DOTALL | re.IGNORECASE
 )
@@ -648,9 +661,10 @@ def _capa(venue: Venue, ctx: _Context) -> list[Show]:
         content = ((item.get("content") or {}).get("rendered") or "")
         content = html.unescape(content).replace("\xa0", " ")
         for match in _CAPA_DATE.finditer(content):
-            start, time_known = _parse_capa_date(match, ctx.tz)
-            if start is None:
+            parsed = _parse_capa_date(match, ctx.tz)
+            if parsed is None:
                 continue
+            start, time_known = parsed
             room = _capa_room(content, match.end())
             item_venue = venue
             if room and room.casefold() != venue.name.casefold():
@@ -788,6 +802,59 @@ def _nfl_title(url: str, fallback: str, ctx: _Context) -> str:
     if match is None:
         return fallback
     return _strip_tags(match.group(1)) or fallback
+
+
+def _opendate(venue: Venue, ctx: _Context) -> list[Show]:
+    """Read an Opendate public venue listing and follow its next-page links."""
+    shows: list[Show] = []
+    url: str | None = venue.url
+    visited: set[str] = set()
+    pages = 0
+    while url and url not in visited and pages < ctx.max_pages:
+        visited.add(url)
+        pages += 1
+        text = ctx.fetch_text(url)
+        shows.extend(_shows_from_opendate(text, url, venue, ctx.tz))
+        next_url = None
+        for tag in _A_TAG.finditer(text):
+            if not _OPENDATE_REL_NEXT.search(tag.group(0)):
+                continue
+            href = _ATTR_HREF.search(tag.group(0))
+            if href is not None:
+                candidate = urllib.parse.urljoin(url, html.unescape(href.group(1)))
+                if candidate not in visited:
+                    next_url = candidate
+                    break
+        url = next_url
+    return _dedupe(shows)
+
+
+def _shows_from_opendate(text: str, page_url: str, venue: Venue, tz: tzinfo) -> list[Show]:
+    shows: list[Show] = []
+    for card in _OPENDATE_CARD.split(text)[1:]:
+        title_match = _OPENDATE_TITLE.search(card)
+        date_match = _OPENDATE_DATE.search(card)
+        if title_match is None or date_match is None:
+            continue
+        title = _strip_tags(title_match.group(2))
+        if not title:
+            continue
+        start = _parse_day(_strip_tags(date_match.group(1)), tz)
+        if start is None:
+            continue
+        time_known = False
+        show_time = _OPENDATE_SHOW_TIME.search(card)
+        if show_time is not None:
+            try:
+                clock = datetime.strptime(show_time.group(1).strip().upper(), "%I:%M %p").time()
+            except ValueError:
+                clock = None
+            if clock is not None:
+                start = start.replace(hour=clock.hour, minute=clock.minute)
+                time_known = True
+        link = urllib.parse.urljoin(page_url, html.unescape(title_match.group(1)))
+        shows.append(Show(title, start, venue, link, time_known=time_known))
+    return shows
 
 
 def _rss(venue: Venue, ctx: _Context) -> list[Show]:
@@ -1303,6 +1370,7 @@ _ADAPTERS = {
     "squarespace": _squarespace,
     "capa": _capa,
     "nfl-events": _nfl_events,
+    "opendate": _opendate,
     "rss": _rss,
     "rss-rendered": _rss_rendered,
 }

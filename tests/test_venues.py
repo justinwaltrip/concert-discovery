@@ -956,6 +956,21 @@ class TestCapa(unittest.TestCase):
         self.assertEqual(events[0].start.hour, 20)
         self.assertEqual(events[0].venue, "NYC CAPA Hall")
 
+    def test_skips_unparseable_date_text(self) -> None:
+        def fake_get(url, params):
+            return [
+                capa_item(
+                    "Big Thief",
+                    "<p>Blursday, May 99, 2027 | 7:00 PM</p>"
+                    "<p>Saturday, May 8, 2027 | 8:00 PM</p>",
+                )
+            ]
+
+        provider = FeedsProvider([CAPA_VENUE], TZ, get=fake_get, now=START, workers=1)
+        events = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual((events[0].start.month, events[0].start.day), (5, 8))
+
     def test_pagination_stops_on_short_page(self) -> None:
         pages = []
 
@@ -996,6 +1011,98 @@ NFL_LISTING = """
 """
 
 NFL_DETAIL = "<html><head><title>Big Thief is coming to NYC Stadium</title></head></html>"
+
+
+OPENDATE_VENUE = Venue(
+    "Example Opendate Room",
+    "opendate",
+    "https://app.opendate.io/v/example-room-1260",
+    40.7128,
+    -74.0060,
+)
+
+
+def opendate_card(title: str, date: str, when: str, link: str, alt: str = "") -> str:
+    return f"""
+<div class='col-12'>
+<div class='card confirm-card' style='border-radius: 16px;'>
+<div class='card-body'>
+<img alt='{alt or title}' class='consumer-order-img' src='https://img.test/event.jpg'>
+<p class='mb-0 public-listing-text'>
+<a target="_parent" class="public-listing-text stretched-link" href="{link}"><strong>
+{title}
+</strong>
+</a></p>
+<p class='mb-0 public-listing-date'>{date}</p>
+<p class='mb-0 public-listing-date'>{when}</p>
+</div>
+</div>
+</div>
+"""
+
+
+class TestOpendate(unittest.TestCase):
+    def test_parses_cards_and_follows_next_pagination(self) -> None:
+        page1 = (
+            "<html><body>"
+            + opendate_card(
+                "Mark Normand &amp; Friends",
+                "December 16, 2026",
+                "Doors: 7:00 PM - Show: 8:00 PM",
+                "https://app.opendate.io/e/mark-normand-december-16-2026-1",
+            )
+            + opendate_card(
+                "Big Thief",
+                "February 20, 2027",
+                "Doors: 7:00 PM",
+                "https://app.opendate.io/e/big-thief-february-20-2027-2",
+            )
+            + '<nav><a class="page-link" rel="next" href="/v/example-room-1260?page=2">2</a></nav>'
+            "</body></html>"
+        )
+        page2 = (
+            "<html><body>"
+            + opendate_card(
+                "Taylor Tomlinson",
+                "April 8, 2027",
+                "Doors: 8:30 PM - Show: 9:30 PM",
+                "https://app.opendate.io/e/taylor-tomlinson-april-08-2027-3",
+            )
+            + "</body></html>"
+        )
+        pages = {
+            OPENDATE_VENUE.url: page1,
+            "https://app.opendate.io/v/example-room-1260?page=2": page2,
+        }
+        calls = []
+
+        def fake_text(url):
+            calls.append(url)
+            return pages[url]
+
+        provider = FeedsProvider([OPENDATE_VENUE], TZ, fetch_text=fake_text)
+        events = provider.upcoming("Mark Normand", START, END, kind="comedy")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_name, "Mark Normand & Friends")
+        self.assertEqual((events[0].start.hour, events[0].start.minute), (20, 0))
+        self.assertTrue(events[0].time_known)
+        self.assertEqual(events[0].venue, "Example Opendate Room")
+        self.assertEqual(events[0].latitude, 40.7128)
+        self.assertEqual(events[0].url, "https://app.opendate.io/e/mark-normand-december-16-2026-1")
+
+        no_show_time = provider.upcoming("Big Thief", START, END)
+        self.assertEqual(len(no_show_time), 1)
+        self.assertEqual(no_show_time[0].start.hour, 20)
+        self.assertFalse(no_show_time[0].time_known)
+
+        second_page = provider.upcoming("Taylor Tomlinson", START, END, kind="comedy")
+        self.assertEqual(len(second_page), 1)
+        self.assertEqual((second_page[0].start.hour, second_page[0].start.minute), (21, 30))
+        self.assertTrue(second_page[0].time_known)
+        self.assertEqual(
+            calls,
+            [OPENDATE_VENUE.url, "https://app.opendate.io/v/example-room-1260?page=2"],
+        )
 
 
 class TestNflEvents(unittest.TestCase):
