@@ -33,6 +33,10 @@ ADAPTERS = (
     "opendate",
     "rss",
     "rss-rendered",
+    "livenation",
+    "webflow-calendar",
+    "html-table",
+    "embedded-ical",
 )
 KINDS = ("music", "comedy")
 

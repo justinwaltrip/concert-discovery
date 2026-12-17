@@ -30,10 +30,18 @@ Supported site shapes (verified 2026-12-04):
 - ``opendate``    — an Opendate public venue listing (often embedded in a
   Wix/Eventbrite venue site): event cards carry title, date, show time, and
   ticket link; follows ``rel="next"`` pagination.
-- ``rss``         — an RSS/Event feed (Carbonhouse ``ev:startdate`` or a
-  Culture/Tessitura-style ``<datetime>``/``<date>`` + ``<venue>``).
+- ``rss``         — an RSS/Event feed (Carbonhouse ``ev:startdate``, a
+  Culture/Tessitura-style ``<datetime>``/``<date>`` + ``<venue>``, or an
+  Events Manager feed whose ``<pubDate>`` is the event start).
 - ``rss-rendered``— the same feed fetched through headless Chrome when the
   host blocks plain HTTP with a WAF.
+- ``livenation``  — a Live Nation venue page (events embedded in the
+  Next.js payload; includes Ticketmaster-hosted shows).
+- ``webflow-calendar`` — a Webflow listing whose embedded FullCalendar cards
+  carry ``.title`` / ``.start-date`` / event link (e.g. Beachland).
+- ``html-table``  — a simple HTML table of dated rows (date cell + title cell).
+- ``embedded-ical`` — event detail pages containing ``data:text/calendar``
+  ``VEVENT`` links (Rivers Casino).
 """
 
 from __future__ import annotations
@@ -53,8 +61,9 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from datetime import time as dtime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +126,27 @@ _DATED_TITLE = re.compile(
     r"(?P<day>[A-Z][a-z]+,\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4})$"
 )
 _DATED_TITLE_FORMATS = ("%A, %B %d, %Y", "%a, %B %d, %Y")
+_LN_DATE = re.compile(r'\\"start_date_local\\":\\"(\d{4}-\d{2}-\d{2})\\"')
+_LN_TIME = re.compile(r'\\"start_time_local\\":\\"(\d{2}:\d{2}:\d{2})\\"')
+_LN_NAME = re.compile(r'\\"name\\":\\"((?:[^"\\]|\\.)*?)\\"')
+_LN_URL = re.compile(r'\\"url\\":\\"((?:[^"\\]|\\.)*?)\\"')
+_LN_SKIP = re.compile(
+    r"\b(?:parking|lawn pass|waitlist|premium season|vinyl room|not a concert ticket)\b",
+    re.IGNORECASE,
+)
+_WEBFLOW_CARD = re.compile(
+    r'<div[^>]*\bclass=["\'][^"\']*\bec-col-item\b[^"\']*["\'][^>]*>.*?'
+    r'<div\s+class=["\']title["\']>\s*<div>(.*?)</div>.*?'
+    r'<div\s+class=["\']start-date["\']>\s*<div>(.*?)</div>.*?'
+    r'<a[^>]*href=["\']([^"\']+)["\']',
+    re.DOTALL | re.IGNORECASE,
+)
+_TABLE_ROW = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
+_TABLE_CELL = re.compile(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", re.DOTALL | re.IGNORECASE)
+_DATA_ICAL_HREF = re.compile(
+    r'href=["\'](data:text/calendar[^"\']+)["\']', re.IGNORECASE
+)
+_TABLE_DATE_FORMATS = ("%A, %B %d, %Y", "%B %d, %Y", "%a, %b %d, %Y")
 
 
 class BrowserError(RuntimeError):
@@ -892,17 +922,26 @@ def _shows_from_rss(text: str, venue: Venue, tz: tzinfo) -> list[Show]:
                 venue.longitude,
                 venue.kind,
             )
-        shows.append(
-            Show(
-                _with_support(
-                    html.unescape(title), _child_text(item, "description") or ""
-                ),
-                when,
-                item_venue,
-                _child_text(item, "link"),
-                time_known=time_known,
-            )
+        full_title = _with_support(
+            html.unescape(title), _child_text(item, "description") or ""
         )
+        link = _child_text(item, "link")
+        shows.append(Show(full_title, when, item_venue, link, time_known=time_known))
+        # Carbonhouse represents a two-night run as one item whose enddate is
+        # exactly 24 hours after startdate; add the second night too.
+        end_raw = _child_text(item, "enddate")
+        if end_raw and time_known:
+            end = _parse_iso(end_raw, tz)
+            if end is not None and end[0] - when == timedelta(days=1):
+                shows.append(
+                    Show(
+                        full_title,
+                        when + timedelta(days=1),
+                        item_venue,
+                        link,
+                        time_known=True,
+                    )
+                )
     return _dedupe(shows)
 
 
@@ -936,6 +975,17 @@ def _rss_start(item: ET.Element, tz: tzinfo) -> tuple[datetime, bool] | None:
         parsed = _parse_rss_datetime(f"{day}, {clock}" if clock else day, tz)
         if parsed is not None:
             return parsed
+    # Events Manager / standard RSS feeds can put the event start in pubDate.
+    pub_date = _child_text(item, "pubDate")
+    if pub_date:
+        try:
+            parsed_dt = parsedate_to_datetime(pub_date)
+        except (TypeError, ValueError):
+            parsed_dt = None
+        if parsed_dt is not None:
+            if parsed_dt.tzinfo is None:
+                parsed_dt = parsed_dt.replace(tzinfo=UTC)
+            return parsed_dt.astimezone(tz), True
     return None
 
 
@@ -1212,6 +1262,156 @@ def _parse_dated_title(value: str, tz: tzinfo) -> datetime | None:
     return None
 
 
+def _livenation(venue: Venue, ctx: _Context) -> list[Show]:
+    """Read events embedded in a Live Nation venue page's Next.js payload."""
+    text = ctx.fetch_text(venue.url)
+    shows: list[Show] = []
+    for match in _LN_DATE.finditer(text):
+        before = text[max(0, match.start() - 900) : match.start()]
+        names = list(_LN_NAME.finditer(before))
+        if not names:
+            continue
+        name_match = names[-1]
+        title = _decode_next_string(name_match.group(1))
+        if not title or _LN_SKIP.search(title):
+            continue
+        time_match = _LN_TIME.search(text[match.end() : match.end() + 300])
+        time_raw = time_match.group(1) if time_match else "20:00:00"
+        try:
+            start = datetime.strptime(
+                f"{match.group(1)} {time_raw}", "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=ctx.tz)
+        except ValueError:
+            continue
+        time_known = True
+        if time_raw in ("00:00:00", "00:00:01"):
+            start = start.replace(hour=20, minute=0, second=0)
+            time_known = False
+        link = None
+        url_match = _LN_URL.search(before[name_match.end() :])
+        if url_match is not None:
+            link = _decode_next_string(url_match.group(1)) or None
+        shows.append(Show(title, start, venue, link, time_known=time_known))
+    return _dedupe(shows)
+
+
+def _decode_next_string(raw: str) -> str:
+    try:
+        return str(json.loads(f'"{raw}"'))
+    except json.JSONDecodeError:
+        return raw.replace('\\"', '"')
+
+
+def _webflow_calendar(venue: Venue, ctx: _Context) -> list[Show]:
+    """Read a Webflow listing's embedded FullCalendar event cards."""
+    text = ctx.fetch_text(venue.url)
+    shows: list[Show] = []
+    for match in _WEBFLOW_CARD.finditer(text):
+        title = " ".join(_strip_tags(match.group(1)).split())
+        raw_date = " ".join(_strip_tags(match.group(2)).split())
+        start = _parse_day(raw_date, ctx.tz)
+        if not title or start is None:
+            continue
+        link = urllib.parse.urljoin(venue.url, html.unescape(match.group(3)))
+        shows.append(Show(title, start, venue, link, time_known=False))
+    return _dedupe(shows)
+
+
+def _html_table(venue: Venue, ctx: _Context) -> list[Show]:
+    """Read simple HTML table rows whose first two cells are date and title."""
+    text = ctx.fetch_text(venue.url)
+    shows: list[Show] = []
+    for row in _TABLE_ROW.findall(text):
+        cells = _TABLE_CELL.findall(row)
+        if len(cells) < 2:
+            continue
+        raw_date = " ".join(_strip_tags(cells[0]).split())
+        title = " ".join(html.unescape(_strip_tags(cells[1])).split())
+        start = _parse_table_date(raw_date, ctx.tz)
+        if not title or start is None:
+            continue
+        link_match = re.search(r'href=["\']([^"\']+)["\']', row, re.IGNORECASE)
+        link = None
+        if link_match is not None:
+            link = urllib.parse.urljoin(venue.url, html.unescape(link_match.group(1)))
+        shows.append(Show(title, start, venue, link, time_known=False))
+    return _dedupe(shows)
+
+
+def _parse_table_date(value: str, tz: tzinfo) -> datetime | None:
+    for fmt in _TABLE_DATE_FORMATS:
+        try:
+            return datetime.strptime(value, fmt).replace(hour=20, tzinfo=tz)
+        except ValueError:
+            continue
+    return None
+
+
+def _embedded_ical(venue: Venue, ctx: _Context) -> list[Show]:
+    """Read data:text/calendar VEVENT links from event detail pages."""
+    listing = ctx.fetch_text(venue.url)
+    parts = urllib.parse.urlsplit(venue.url)
+    listing_path = parts.path.rstrip("/")
+    parent = listing_path.rsplit("/", 1)[0] + "/"
+    pages: list[str] = []
+    for href in _HREF.findall(listing):
+        url = urllib.parse.urljoin(venue.url, html.unescape(href))
+        url_parts = urllib.parse.urlsplit(url)
+        if url_parts.netloc != parts.netloc:
+            continue
+        if not url_parts.path.startswith(parent):
+            continue
+        if url_parts.path.rstrip("/") in (listing_path, parent.rstrip("/")):
+            continue
+        clean = urllib.parse.urlunsplit(url_parts._replace(query="", fragment=""))
+        if clean not in pages:
+            pages.append(clean)
+    shows: list[Show] = []
+    for page_url in pages[: ctx.max_pages]:
+        try:
+            page = ctx.fetch_text(page_url)
+        except HTTPError:
+            continue
+        for raw_href in _DATA_ICAL_HREF.findall(page):
+            href = html.unescape(raw_href)
+            _, _, payload = href.partition(",")
+            if not payload:
+                continue
+            ical = urllib.parse.unquote(payload)
+            for block in re.findall(
+                r"BEGIN:VEVENT(.*?)END:VEVENT", ical, re.DOTALL | re.IGNORECASE
+            ):
+                props: dict[str, str] = {}
+                for line in block.splitlines():
+                    line = line.strip()
+                    if ":" not in line:
+                        continue
+                    key, value = line.split(":", 1)
+                    props.setdefault(key.split(";", 1)[0].upper(), value)
+                title = props.get("SUMMARY", "").strip()
+                raw_start = props.get("DTSTART", "").strip()
+                if not title or not raw_start:
+                    continue
+                start: datetime | None = None
+                time_known = True
+                for fmt, has_time in (
+                    ("%Y%m%dT%H%M%S", True),
+                    ("%Y%m%d", False),
+                ):
+                    try:
+                        start = datetime.strptime(raw_start, fmt).replace(tzinfo=ctx.tz)
+                    except ValueError:
+                        continue
+                    if not has_time:
+                        start = start.replace(hour=20, minute=0)
+                        time_known = False
+                    break
+                if start is None:
+                    continue
+                shows.append(Show(title, start, venue, page_url, time_known=time_known))
+    return _dedupe(shows)
+
+
 def _jsonld_nodes(text: str) -> list[dict]:
     nodes: list[dict] = []
     for block in _LD_JSON.findall(text):
@@ -1373,4 +1573,8 @@ _ADAPTERS = {
     "opendate": _opendate,
     "rss": _rss,
     "rss-rendered": _rss_rendered,
+    "livenation": _livenation,
+    "webflow-calendar": _webflow_calendar,
+    "html-table": _html_table,
+    "embedded-ical": _embedded_ical,
 }

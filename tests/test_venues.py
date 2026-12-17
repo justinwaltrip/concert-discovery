@@ -4,6 +4,7 @@ import html
 import json
 import tempfile
 import unittest
+import urllib.parse
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -1159,6 +1160,149 @@ class TestNflEvents(unittest.TestCase):
         events = provider.upcoming("Big Thief", START, END)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].event_name, "Big Thief")
+
+
+class TestRssPubDateAndTwoNightRun(unittest.TestCase):
+    def test_events_manager_pubdate_is_event_start(self) -> None:
+        feed = """<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0"><channel><item>
+  <title>The Arcadian Wild</title>
+  <link>https://venue.test/events/arcadian/</link>
+  <pubDate>Mon, 11 Jan 2027 01:00:00 +0000</pubDate>
+  <description>01/10/2027 - 8:00 pm</description>
+</item></channel></rss>"""
+        venue = Venue("Buffalo Test Hall", "rss", "https://venue.test/events/feed/", 42.89, -78.87)
+        provider = FeedsProvider([venue], TZ, fetch_text=lambda url: feed)
+        events = provider.upcoming("The Arcadian Wild", START, END)
+        self.assertEqual(len(events), 1)
+        local = events[0].start.astimezone(TZ)
+        self.assertEqual((local.month, local.day, local.hour), (1, 10, 20))
+        self.assertTrue(events[0].time_known)
+
+    def test_carbonhouse_two_night_run_adds_second_date(self) -> None:
+        feed = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:ev="http://purl.org/rss/1.0/modules/event/">
+  <channel><item>
+    <title>TAYLOR TOMLINSON</title>
+    <link>https://venue.test/events/detail/taylor-tomlinson</link>
+    <ev:startdate>2027-03-18T23:00:00Z</ev:startdate>
+    <ev:enddate>2027-03-19T23:00:00Z</ev:enddate>
+    <ev:location>NYC RSS Arena</ev:location>
+  </item></channel>
+</rss>"""
+        provider = FeedsProvider([RSS_VENUE], TZ, fetch_text=lambda url: feed)
+        events = provider.upcoming("Taylor Tomlinson", START, END, kind="comedy")
+        self.assertEqual([e.start.astimezone(TZ).day for e in events], [18, 19])
+
+
+class TestLiveNation(unittest.TestCase):
+    VENUE = Venue(
+        "Example Amp",
+        "livenation",
+        "https://www.livenation.com/venue/example-events",
+        40.5,
+        -80.4,
+    )
+    PAGE = (
+        r'<script>{\"name\":\"Creed - the ONE tour\",\"slug\":\"creed\",'
+        r'\"url\":\"https://www.ticketmaster.com/creed\",'
+        r'\"start_date_local\":\"2027-02-04\",\"start_time_local\":\"19:00:00\"}</script>'
+        r'<script>{\"name\":\"Premium Parking: Creed\",\"slug\":\"parking\",'
+        r'\"url\":\"https://www.ticketmaster.com/parking\",'
+        r'\"start_date_local\":\"2027-02-04\",\"start_time_local\":\"18:00:00\"}</script>'
+        r'<script>{\"name\":\"John Legend - An Evening of Songs \u0026 Stories\",'
+        r'\"slug\":\"john-legend\",\"url\":\"https://www.ticketmaster.com/john-legend\",'
+        r'\"start_date_local\":\"2027-02-05\",\"start_time_local\":\"20:30:00\"}</script>'
+    )
+
+    def test_reads_escaped_payload_and_skips_parking(self) -> None:
+        provider = FeedsProvider([self.VENUE], TZ, fetch_text=lambda url: self.PAGE)
+        events = provider.upcoming("Creed", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].start.astimezone(TZ).hour, 19)
+        legend = provider.upcoming("John Legend", START, END)
+        self.assertEqual(legend[0].event_name, "John Legend - An Evening of Songs & Stories")
+
+
+class TestWebflowCalendar(unittest.TestCase):
+    VENUE = Venue(
+        "Example Ballroom",
+        "webflow-calendar",
+        "https://venue.test/shows",
+        41.5,
+        -81.6,
+    )
+    PAGE = """<div role="listitem" class="ec-col-item w-dyn-item">
+  <div class="title"><div>The Arcadian Wild - Make It Out Alive Tour</div></div>
+  <div class="start-date"><div>March 10, 2027</div></div>
+  <a aria-label="Buy tickets" href="/shows/the-arcadian-wild-10-mar"></a>
+</div>"""
+
+    def test_parses_card_date_and_link(self) -> None:
+        provider = FeedsProvider([self.VENUE], TZ, fetch_text=lambda url: self.PAGE)
+        events = provider.upcoming("The Arcadian Wild", START, END)
+        self.assertEqual(len(events), 1)
+        local = events[0].start.astimezone(TZ)
+        self.assertEqual((local.month, local.day), (3, 10))
+        self.assertFalse(events[0].time_known)
+        self.assertEqual(events[0].url, "https://venue.test/shows/the-arcadian-wild-10-mar")
+
+
+class TestHtmlTable(unittest.TestCase):
+    VENUE = Venue(
+        "Example Stadium",
+        "html-table",
+        "https://venue.test/summer",
+        40.0,
+        -83.0,
+    )
+    PAGE = """<table><tr><th>Date</th><th>Event</th></tr>
+<tr><td><p>Saturday, May 15, 2027</p></td><td><p>Noah Kahan</p></td>
+<td><a href="https://venue.test/tickets/noah">Buy Tickets</a></td></tr></table>"""
+
+    def test_parses_date_and_title_cells(self) -> None:
+        provider = FeedsProvider([self.VENUE], TZ, fetch_text=lambda url: self.PAGE)
+        events = provider.upcoming("Noah Kahan", START, END)
+        self.assertEqual(len(events), 1)
+        local = events[0].start.astimezone(TZ)
+        self.assertEqual((local.month, local.day, local.hour), (5, 15, 20))
+        self.assertFalse(events[0].time_known)
+        self.assertEqual(events[0].url, "https://venue.test/tickets/noah")
+
+
+class TestEmbeddedIcal(unittest.TestCase):
+    VENUE = Venue(
+        "Example Casino",
+        "embedded-ical",
+        "https://venue.test/entertainment/event-calendar",
+        40.4,
+        -80.0,
+    )
+
+    def test_reads_data_url_vevent_from_detail_page(self) -> None:
+        ical = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n"
+            "DTSTART:20270520T200000\r\n"
+            "SUMMARY:Tom Segura\r\n"
+            "LOCATION:The Event Center\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR"
+        )
+        listing = '<a href="/entertainment/tom-segura">Tom Segura</a>'
+        detail = (
+            '<a href="data:text/calendar;charset=utf8,'
+            + urllib.parse.quote(ical)
+            + '">Add to Calendar</a>'
+        )
+        pages = {
+            self.VENUE.url: listing,
+            "https://venue.test/entertainment/tom-segura": detail,
+        }
+        provider = FeedsProvider([self.VENUE], TZ, fetch_text=lambda url: pages[url])
+        events = provider.upcoming("Tom Segura", START, END, kind="comedy")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].start.astimezone(TZ).hour, 20)
+        self.assertTrue(events[0].time_known)
+        self.assertEqual(events[0].url, "https://venue.test/entertainment/tom-segura")
 
 
 class TestSupportActs(unittest.TestCase):

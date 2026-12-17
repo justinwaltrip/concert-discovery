@@ -69,8 +69,12 @@ name | adapter | url [| lat,lon [| kind]]
 | `capa` | CAPA/Tessitura WordPress REST (`/wp-json/wp/v2/tessi_production`); title, link, and the date/room in the rendered body | reads a Tessitura-backed theatre calendar |
 | `nfl-events` | NFL club event calendar cards (`__date`, detail link, `__location`); the card omits the year and its title is often a news headline | stadium concerts; the year is inferred and the detail page `<title>` is the lineup |
 | `opendate` | Opendate public venue listing cards: title, date, `Show:` time, ticket link; follows `rel="next"` `?page=N` pagination | often embedded in Wix/Eventbrite venue sites; time falls back to TBA when only doors are listed |
-| `rss` | RSS/Event feed: Carbonhouse `ev:startdate` or a Trust/Tessitura-style `<datetime>`/`<date>` + `<venue>` | date and room come from the feed; one feed can cover several theaters |
+| `rss` | RSS/Event feed: Carbonhouse `ev:startdate`, a Trust/Tessitura-style `<datetime>`/`<date>` + `<venue>`, or an Events Manager feed with event start in `<pubDate>` | date and room come from the feed; one feed can cover several theaters; Carbonhouse two-night runs (enddate = start + 24h) add both nights |
 | `rss-rendered` | the same feed fetched through headless Chrome | for hosts whose WAF 406s plain HTTP |
+| `livenation` | Live Nation venue page; events embedded in the Next.js payload | covers Ticketmaster-hosted shows and amphitheaters without public RSS |
+| `webflow-calendar` | Webflow listing with embedded FullCalendar cards (`.title`, `.start-date`, event link) | e.g. Beachland Ballroom |
+| `html-table` | simple HTML table of dated rows (date cell + title cell) | e.g. Ohio Stadium's summer concert schedule |
+| `embedded-ical` | event detail pages containing `data:text/calendar` VEVENT links | e.g. Rivers Casino event center |
 
 Coordinates are optional but needed for the radius filter. Date-only titles
 render as "time TBA" and become all-day `.ics` entries (20:00 is used only for
