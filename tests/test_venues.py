@@ -1223,6 +1223,23 @@ class TestLiveNation(unittest.TestCase):
         legend = provider.upcoming("John Legend", START, END)
         self.assertEqual(legend[0].event_name, "John Legend - An Evening of Songs & Stories")
 
+    def test_jsonld_performers_surface_openers(self) -> None:
+        page = self.PAGE + (
+            '<script type="application/ld+json">'
+            '{"@type":"MusicEvent","name":"Creed - the ONE tour",'
+            '"startDate":"2027-02-04T19:00:00-05:00",'
+            '"performers":[{"@type":"MusicGroup","name":"Creed"},'
+            '{"@type":"MusicGroup","name":"Shinedown"}]}</script>'
+        )
+        provider = FeedsProvider([self.VENUE], TZ, fetch_text=lambda url: page)
+        events = provider.upcoming("Shinedown", START, END)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            events[0].event_name, "Creed - the ONE tour (with Shinedown)"
+        )
+        # Headliner still matches, once.
+        self.assertEqual(len(provider.upcoming("Creed", START, END)), 1)
+
 
 class TestWebflowCalendar(unittest.TestCase):
     VENUE = Venue(

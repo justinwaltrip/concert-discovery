@@ -1262,9 +1262,37 @@ def _parse_dated_title(value: str, tz: tzinfo) -> datetime | None:
     return None
 
 
+def _livenation_performers(text: str) -> dict[tuple[str, str], list[str]]:
+    """Map ``(YYYY-MM-DD, normalized event name)`` to JSON-LD performers."""
+    out: dict[tuple[str, str], list[str]] = {}
+    for node in _jsonld_nodes(text):
+        if not _is_event(node.get("@type")):
+            continue
+        name = str(node.get("name") or "").strip()
+        start = _parse_iso(node.get("startDate"), UTC)
+        performers = node.get("performers")
+        if not name or start is None or not isinstance(performers, list):
+            continue
+        names = [
+            str(p.get("name")).strip()
+            for p in performers
+            if isinstance(p, dict) and p.get("name")
+        ]
+        if names:
+            out[(start[0].date().isoformat(), normalize(name))] = names
+    return out
+
+
 def _livenation(venue: Venue, ctx: _Context) -> list[Show]:
-    """Read events embedded in a Live Nation venue page's Next.js payload."""
+    """Read events embedded in a Live Nation venue page's Next.js payload.
+
+    The payload's ``name`` is the headliner only (e.g. ``Creed - the ONE
+    tour``); openers live in the page's JSON-LD ``performers`` array, so
+    those are appended to the title for matching, mirroring
+    ``_with_support``.
+    """
     text = ctx.fetch_text(venue.url)
+    performers_by_date = _livenation_performers(text)
     shows: list[Show] = []
     for match in _LN_DATE.finditer(text):
         before = text[max(0, match.start() - 900) : match.start()]
@@ -1275,6 +1303,15 @@ def _livenation(venue: Venue, ctx: _Context) -> list[Show]:
         title = _decode_next_string(name_match.group(1))
         if not title or _LN_SKIP.search(title):
             continue
+        extra = [
+            performer
+            for performer in performers_by_date.get(
+                (match.group(1), normalize(title)), []
+            )
+            if normalize(performer) not in normalize(title)
+        ]
+        if extra:
+            title = f"{title} (with {', '.join(extra)})"
         time_match = _LN_TIME.search(text[match.end() : match.end() + 300])
         time_raw = time_match.group(1) if time_match else "20:00:00"
         try:
