@@ -94,7 +94,7 @@ _HREF = re.compile(r'href=["\']([^"\']+)["\']', re.IGNORECASE)
 _EVENT_PATH = re.compile(r"/(?:events?|shows?|calendar)/[^/]+", re.IGNORECASE)
 _NON_EVENT_PATH = re.compile(r"/(?:page/\d+|feed)(?:/|$)", re.IGNORECASE)
 _PAGE_LINK = re.compile(r'href=["\']([^"\']*/page/\d+/?)(?:[?#][^"\']*)?["\']', re.IGNORECASE)
-_DATE_IN_PATH = re.compile(r"/(\d{4})/(\d{2})/(\d{2})/")
+_DATE_IN_PATH = re.compile(r"/(\d{4})/(\d{1,2})/(\d{1,2})/")
 _SITEMAP_RECENT_DAYS = 400
 _CACHE_TTL_SECONDS = 7 * 24 * 3600
 _RESPONSE_TTL_SECONDS = 60 * 60
@@ -293,7 +293,11 @@ class FeedsProvider:
             get_json=get
             or (lambda url, params: get_json(url, params, headers=headers, limiter=limiter)),
             get_text=fetch_text
-            or (lambda url: get_text(url, headers={"User-Agent": user_agent})),
+            or (
+                lambda url: get_text(
+                    url, headers={"User-Agent": user_agent}, limiter=limiter
+                )
+            ),
             render=render or browser_render,
             cache=_Cache(
                 cache_dir,

@@ -5,11 +5,11 @@ import json
 import tempfile
 import unittest
 import urllib.parse
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 from concert_discovery.http import HTTPError
-from concert_discovery.providers.feeds import FeedsProvider, parse_wp_title
+from concert_discovery.providers.feeds import FeedsProvider, _date_in_path, parse_wp_title
 from concert_discovery.venues import Venue, parse_venues
 
 TZ = ZoneInfo("America/New_York")
@@ -70,6 +70,21 @@ class TestParseVenues(unittest.TestCase):
     def test_rejects_unknown_kind(self) -> None:
         with self.assertRaises(ValueError):
             parse_venues("X | tribe | https://example.com | 40.7,-74.0 | theatre")
+
+
+class TestDateInPath(unittest.TestCase):
+    def test_single_digit_month_and_day(self) -> None:
+        # Spirit's sitemap uses /2027/1/13/ (no zero-padding); requiring
+        # two digits silently dropped every such event.
+        self.assertEqual(
+            _date_in_path("https://venue.test/calendar/2027/1/13/second-groove"),
+            date(2027, 1, 13),
+        )
+        self.assertEqual(
+            _date_in_path("https://venue.test/calendar/2027/12/31/nye"),
+            date(2027, 12, 31),
+        )
+        self.assertIsNone(_date_in_path("https://venue.test/events/undated"))
 
 
 class TestWpPosts(unittest.TestCase):
