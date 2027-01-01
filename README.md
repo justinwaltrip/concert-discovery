@@ -28,6 +28,10 @@ python3 -m concert_discovery --refresh # ignore cached feed responses, re-fetch
 
 Outputs land in `out/`: `digest-YYYY-MM-DD.md` and `concerts.ics`.
 
+Timing logs go to stderr alongside the existing progress lines: elapsed time
+per artist (and per MusicBrainz lookup), per venue calendar, for the
+filter/render phases, and a `timing: total:` line at the end of each run.
+
 Tidal favorites (optional): `--sone-print` lists them, `--sync-sone` writes them into a marked
 `[justin]` block in `artists.txt` (hand-written entries and other sections untouched), then runs.
 

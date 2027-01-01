@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .musicbrainz import MusicBrainzResolver
 from .providers import build_provider
 from .render import render_ics, render_markdown
 from .sone import SoneClient, SoneError
+from .timing import elapsed, format_duration, timed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -66,6 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    run_started = time.perf_counter()
+
+    def log_total() -> None:
+        print(f"  timing: total: {format_duration(time.perf_counter() - run_started)}", file=sys.stderr)
+
     args = build_parser().parse_args(argv)
 
     cfg = load_config(
@@ -83,7 +90,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.sone_print or args.sync_sone:
         try:
-            favorites = SoneClient(args.sone_url, args.sone_token).favorite_artists()
+            with timed("sone favorites"):
+                favorites = SoneClient(args.sone_url, args.sone_token).favorite_artists()
         except SoneError as exc:
             print(f"Sone: {exc}", file=sys.stderr)
             print(
@@ -91,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
                 "or set SONE_MCP_URL/SONE_MCP_TOKEN.",
                 file=sys.stderr,
             )
+            log_total()
             return 2
         print(f"  Sone: {len(favorites)} favorite artist(s)", file=sys.stderr)
         if args.sone_print:
@@ -110,15 +119,18 @@ def main(argv: list[str] | None = None) -> int:
     comedians_file = Path(comedians_path)
     if args.comedians and not comedians_file.exists():
         print(f"Comedians file not found: {comedians_file}", file=sys.stderr)
+        log_total()
         return 2
     comedians = load_artists(comedians_file) if comedians_file.exists() else []
     comedian_names = unique_names(comedians)
 
     if not names and not comedian_names:
         print(f"No artists found in {artists_path} and no comedians in {comedians_path}", file=sys.stderr)
+        log_total()
         return 2
 
-    provider = build_provider(cfg, force_fixture=args.demo, refresh=args.refresh)
+    with timed("build provider"):
+        provider = build_provider(cfg, force_fixture=args.demo, refresh=args.refresh)
     now = datetime.now(UTC)
     end = now + timedelta(days=cfg.search.window_days)
 
@@ -140,42 +152,60 @@ def main(argv: list[str] | None = None) -> int:
 
     events = []
     for name in names:
+        started = time.perf_counter()
         query_name = name
         if resolver:
+            resolve_started = time.perf_counter()
             resolved = resolver.resolve(name)
             if resolved:
                 query_name = resolved.canonical_name
-                print(f"  {name} -> MBID {resolved.mbid} ({resolved.canonical_name})", file=sys.stderr)
+                print(
+                    f"  {name} -> MBID {resolved.mbid} ({resolved.canonical_name}) "
+                    f"({elapsed(resolve_started)})",
+                    file=sys.stderr,
+                )
             else:
-                print(f"  {name} -> no MBID match (querying by name)", file=sys.stderr)
+                print(
+                    f"  {name} -> no MBID match (querying by name) ({elapsed(resolve_started)})",
+                    file=sys.stderr,
+                )
         found = provider.upcoming(query_name, now, end, kind="music")
-        print(f"  {name}: {len(found)} raw result(s)", file=sys.stderr)
+        print(
+            f"  {name}: {len(found)} raw result(s) ({elapsed(started)})",
+            file=sys.stderr,
+        )
         events.extend(found)
 
     events = assign_best_artist(events, names)
     comedy_events = []
     for name in comedian_names:
+        started = time.perf_counter()
         found = provider.upcoming(name, now, end, kind="comedy")
-        print(f"  {name}: {len(found)} raw result(s) (comedy)", file=sys.stderr)
+        print(
+            f"  {name}: {len(found)} raw result(s) (comedy) ({elapsed(started)})",
+            file=sys.stderr,
+        )
         comedy_events.extend(found)
     events.extend(assign_best_artist(comedy_events, comedian_names))
-    selected = select_events(
-        events,
-        cfg.home,
-        now=now,
-        radius_km=cfg.search.radius_km,
-        window_days=cfg.search.window_days,
-        strict_location=args.strict_location,
-        travel=cfg.travel,
-    )
+    with timed("filter events"):
+        selected = select_events(
+            events,
+            cfg.home,
+            now=now,
+            radius_km=cfg.search.radius_km,
+            window_days=cfg.search.window_days,
+            strict_location=args.strict_location,
+            travel=cfg.travel,
+        )
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    digest_path = out_dir / f"digest-{now.astimezone(cfg.home.tz):%Y-%m-%d}.md"
-    ics_path = out_dir / "concerts.ics"
-    digest_path.write_text(
-        render_markdown(selected, cfg, now=now, provider=provider.name), encoding="utf-8"
-    )
-    ics_path.write_text(render_ics(selected, cfg, now=now), encoding="utf-8")
+    with timed("write digest + .ics"):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        digest_path = out_dir / f"digest-{now.astimezone(cfg.home.tz):%Y-%m-%d}.md"
+        ics_path = out_dir / "concerts.ics"
+        digest_path.write_text(
+            render_markdown(selected, cfg, now=now, provider=provider.name), encoding="utf-8"
+        )
+        ics_path.write_text(render_ics(selected, cfg, now=now), encoding="utf-8")
 
     reach = f"{cfg.home.label}"
     if cfg.travel:
@@ -187,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(f"wrote {digest_path}", file=sys.stderr)
     print(f"wrote {ics_path}", file=sys.stderr)
+    log_total()
     return 0
 
 

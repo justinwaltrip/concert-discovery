@@ -70,6 +70,7 @@ from typing import Any
 from ..http import HTTPError, get_json, get_text, make_limiter
 from ..matching import names_match, normalize
 from ..models import Event
+from ..timing import elapsed
 from ..venues import Venue
 
 GetJson = Callable[[str, dict[str, Any] | None], Any]
@@ -341,27 +342,49 @@ class FeedsProvider:
     def _load(self) -> list[Show]:
         if self._shows is not None:
             return self._shows
+        started = time.perf_counter()
         shows: list[Show] = []
         for venue in self.venues:
             adapter = _ADAPTERS.get(venue.adapter)
             if adapter is None:
                 print(f"  feeds: unknown adapter {venue.adapter!r} for {venue.name}", file=sys.stderr)
                 continue
+            venue_started = time.perf_counter()
             try:
                 found = adapter(venue, self._ctx)
                 shows.extend(found)
-                print(f"  feeds: {venue.name}: {len(found)} event(s)", file=sys.stderr)
+                print(
+                    f"  feeds: {venue.name}: {len(found)} event(s) ({elapsed(venue_started)})",
+                    file=sys.stderr,
+                )
             except HTTPError as exc:
-                print(f"  feeds: {venue.name}: HTTP {exc.status}", file=sys.stderr)
+                print(
+                    f"  feeds: {venue.name}: HTTP {exc.status} ({elapsed(venue_started)})",
+                    file=sys.stderr,
+                )
             except (ValueError, KeyError, TypeError, ET.ParseError) as exc:
-                print(f"  feeds: {venue.name}: bad payload ({exc})", file=sys.stderr)
+                print(
+                    f"  feeds: {venue.name}: bad payload ({exc}) ({elapsed(venue_started)})",
+                    file=sys.stderr,
+                )
             except OSError as exc:
                 # Slow/refused connections (timeouts are OSError) must not
                 # abort the whole run.
-                print(f"  feeds: {venue.name}: network error ({exc})", file=sys.stderr)
+                print(
+                    f"  feeds: {venue.name}: network error ({exc}) ({elapsed(venue_started)})",
+                    file=sys.stderr,
+                )
             except BrowserError as exc:
-                print(f"  feeds: {venue.name}: {exc}", file=sys.stderr)
+                print(
+                    f"  feeds: {venue.name}: {exc} ({elapsed(venue_started)})",
+                    file=sys.stderr,
+                )
         self._shows = _dedupe(shows)
+        print(
+            f"  feeds: loaded {len(self._shows)} unique show(s) "
+            f"from {len(self.venues)} venue(s) ({elapsed(started)})",
+            file=sys.stderr,
+        )
         return self._shows
 
 

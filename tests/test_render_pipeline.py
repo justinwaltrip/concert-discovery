@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -143,10 +145,16 @@ fixtures = "fixtures/events.json"
             cwd = os.getcwd()
             os.chdir(tmp)
             try:
-                code = main(["--demo"])
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    code = main(["--demo"])
             finally:
                 os.chdir(cwd)
             self.assertEqual(code, 0)
+            self.assertRegex(stderr.getvalue(), r"timing: total: [\d.]+s")
+            self.assertRegex(
+                stderr.getvalue(), r"Phoebe Bridgers: \d+ raw result\(s\) \([\d.]+s\)"
+            )
             out = tmp_path / "out"
             md_files = list(out.glob("digest-*.md"))
             self.assertEqual(len(md_files), 1)
