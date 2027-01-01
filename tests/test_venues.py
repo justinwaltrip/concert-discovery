@@ -987,6 +987,78 @@ class TestCapa(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual((events[0].start.month, events[0].start.day), (5, 8))
 
+    def test_parsed_shows_cached_for_response_ttl(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append(params["page"])
+            if params["page"] == 1:
+                return [
+                    capa_item(
+                        "Big Thief",
+                        "<p>Thursday, May 6, 2027 | 7:00 PM</p>",
+                    )
+                ]
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = FeedsProvider(
+                [CAPA_VENUE], TZ, get=fake_get, now=START, workers=1, cache_dir=tmp
+            )
+            self.assertEqual(len(provider.upcoming("Big Thief", START, END)), 1)
+            self.assertTrue(calls)
+
+            def forbidden_get(url, params):
+                raise AssertionError("parsed cache hit should not fetch")
+
+            cached = FeedsProvider(
+                [CAPA_VENUE], TZ, get=forbidden_get, now=START, workers=1, cache_dir=tmp
+            )
+            events = cached.upcoming("Big Thief", START, END)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].venue, "NYC CAPA Hall")
+            self.assertTrue(events[0].time_known)
+
+    def test_404_page_negatively_cached(self) -> None:
+        calls = []
+
+        def fake_get(url, params):
+            calls.append(params["page"])
+            if params["page"] == 1:
+                return [
+                    capa_item(f"Artist {i}", "<p>May 6, 2027 | 7:00 PM</p>")
+                    for i in range(25)
+                ]
+            raise HTTPError(404, url)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = FeedsProvider(
+                [CAPA_VENUE], TZ, get=fake_get, now=START, workers=1, cache_dir=tmp
+            )
+            provider.upcoming("Big Thief", START, END)
+            self.assertIn(2, calls)
+
+            def forbidden_get(url, params):
+                raise AssertionError("404 page should be negatively cached")
+
+            cached = FeedsProvider(
+                [CAPA_VENUE], TZ, get=forbidden_get, now=START, workers=1, cache_dir=tmp
+            )
+            self.assertEqual(len(cached.upcoming("Big Thief", START, END)), 0)
+
+    def test_index_rejects_tribute_and_short_name_matches(self) -> None:
+        # upcoming() matches against a precomputed normalized index; it must
+        # keep the same tribute / short-name rules as names_match.
+        def fake_get(url, params):
+            return [
+                {"title": {"rendered": "Taylor Swift Punk Rock Cover Band ∙ May 6, 2027"}, "link": "https://example.com/1"},
+                {"title": {"rendered": "TINASHE ∙ May 6, 2027"}, "link": "https://example.com/2"},
+            ]
+
+        provider = FeedsProvider([WP_POSTS_VENUE], TZ, get=fake_get, now=START, workers=1)
+        self.assertEqual(provider.upcoming("Taylor Swift", START, END), [])
+        self.assertEqual(provider.upcoming("Ashe", START, END), [])
+
     def test_pagination_stops_on_short_page(self) -> None:
         pages = []
 

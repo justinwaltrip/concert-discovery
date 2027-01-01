@@ -85,7 +85,9 @@ render as "time TBA" and become all-day `.ics` entries (20:00 is used only for
 sorting/windowing). Raw feed responses (listings, sitemaps, JSON APIs, RSS) are
 cached under `cache/feeds/` for an hour (`[cache] ttl_seconds`), so a quick
 re-run skips the slow fetches but still picks up newly posted shows. Parsed
-JSON-LD event pages are cached for a week. `--refresh` ignores the cache and
+JSON-LD event pages are cached for a week, CAPA's parsed shows for the
+response TTL, and 404 probes (dead sitemap pages, past-the-end CAPA pages)
+are negatively cached for the response TTL. `--refresh` ignores the cache and
 re-fetches everything. Providers compose: `name = "feeds,ticketmaster"` in
 `config.toml` (or `--provider feeds,ticketmaster`); Ticketmaster is skipped if
 no key is set.

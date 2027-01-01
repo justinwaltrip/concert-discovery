@@ -68,7 +68,7 @@ from pathlib import Path
 from typing import Any
 
 from ..http import HTTPError, get_json, get_text, make_limiter
-from ..matching import names_match, normalize
+from ..matching import is_tribute, normalize
 from ..models import Event
 from ..timing import elapsed
 from ..venues import Venue
@@ -309,19 +309,39 @@ class FeedsProvider:
             workers=workers,
         )
         self._shows: list[Show] | None = None
+        # (show, normalized title, is-tribute) built once in _load(): upcoming()
+        # runs once per tracked name (~170), so re-normalizing every show
+        # title on every call dominated cached runs.
+        self._index: list[tuple[Show, str, bool]] | None = None
 
     def upcoming(
         self, artist: str, start: datetime, end: datetime, *, kind: str = "music"
     ) -> list[Event]:
+        if self._index is None:
+            self._load()
+        assert self._index is not None
+        wanted = normalize(artist)
+        if not wanted:
+            return []
         events: list[Event] = []
-        for show in self._load():
+        for show, title_norm, tribute in self._index:
             # Music artists only match music rooms; comedians match comedy
             # rooms and theaters/music rooms that book touring comics.
             if kind == "music" and show.venue.kind != "music":
                 continue
             if show.start < start or show.start > end:
                 continue
-            if not names_match(artist, show.title):
+            if tribute or not title_norm:
+                continue
+            # Same rule as matching.match_rank, on precomputed forms.
+            if wanted != title_norm and not (
+                len(wanted) >= 5
+                and len(title_norm) >= 5
+                and (
+                    f" {wanted} " in f" {title_norm} "
+                    or f" {title_norm} " in f" {wanted} "
+                )
+            ):
                 continue
             events.append(
                 Event(
@@ -380,6 +400,7 @@ class FeedsProvider:
                     file=sys.stderr,
                 )
         self._shows = _dedupe(shows)
+        self._index = [(show, normalize(show.title), is_tribute(show.title)) for show in self._shows]
         print(
             f"  feeds: loaded {len(self._shows)} unique show(s) "
             f"from {len(self.venues)} venue(s) ({elapsed(started)})",
@@ -450,7 +471,15 @@ class _Context:
     def shows_from_page(self, url: str, venue: Venue) -> list[Show]:
         nodes = self.cache.get(url)
         if nodes is None:
-            nodes = _jsonld_nodes(self.fetch_text(url))
+            try:
+                nodes = _jsonld_nodes(self.fetch_text(url))
+            except HTTPError as exc:
+                if exc.status == 404:
+                    # Retired event pages linger in sitemaps; cache the empty
+                    # result so cached runs don't re-fetch the 404.
+                    self.cache.set(url, [])
+                    return []
+                raise
             self.cache.set(url, nodes)
         shows = []
         for node in nodes:
@@ -679,8 +708,15 @@ def _capa(venue: Venue, ctx: _Context) -> list[Show]:
     The API exposes the production title, link, and rendered body; the
     performance date and room live in the body (not in a date field). The API
     is slow when asked for many items at once, so fetch small pages in
-    parallel and keep every full date found.
+    parallel and keep every full date found. The parsed shows are cached for
+    the response TTL: re-parsing ~30 MB of rendered bodies on every cached
+    run was the single slowest venue.
     """
+    cached = ctx.cache.get_response(f"capa:{venue.url}", "shows")
+    if isinstance(cached, list):
+        shows = _shows_from_cache(cached)
+        if shows is not None:
+            return shows
     base, params = _split_url(venue.url)
     per_page = int(params.get("per_page", 25))
     params["per_page"] = str(per_page)
@@ -742,7 +778,55 @@ def _capa(venue: Venue, ctx: _Context) -> list[Show]:
                     time_known=time_known,
                 )
             )
-    return _dedupe(shows)
+    shows = _dedupe(shows)
+    ctx.cache.set_response(f"capa:{venue.url}", "shows", [_show_to_cache(s) for s in shows])
+    return shows
+
+
+def _show_to_cache(show: Show) -> dict[str, Any]:
+    venue = show.venue
+    return {
+        "title": show.title,
+        "start": show.start.isoformat(),
+        "url": show.url,
+        "time_known": show.time_known,
+        "venue": {
+            "name": venue.name,
+            "adapter": venue.adapter,
+            "url": venue.url,
+            "latitude": venue.latitude,
+            "longitude": venue.longitude,
+            "kind": venue.kind,
+        },
+    }
+
+
+def _shows_from_cache(data: list[Any]) -> list[Show] | None:
+    """Rebuild shows from a parsed cache entry; None if malformed."""
+    shows: list[Show] = []
+    try:
+        for entry in data:
+            raw = entry["venue"]
+            venue = Venue(
+                raw["name"],
+                raw["adapter"],
+                raw["url"],
+                raw.get("latitude"),
+                raw.get("longitude"),
+                raw.get("kind", "music"),
+            )
+            shows.append(
+                Show(
+                    entry["title"],
+                    datetime.fromisoformat(entry["start"]),
+                    venue,
+                    entry.get("url"),
+                    time_known=bool(entry.get("time_known", True)),
+                )
+            )
+    except (KeyError, TypeError, ValueError):
+        return None
+    return shows
 
 
 def _capa_page(
@@ -750,7 +834,16 @@ def _capa_page(
 ) -> list[dict]:
     try:
         payload = ctx.fetch_json(base, {**params, "page": page})
-    except (HTTPError, OSError, ValueError):
+    except HTTPError as exc:
+        if exc.status == 404:
+            # The probe past the last page is a permanent miss; cache the
+            # empty result so cached runs don't re-fetch it (with rate
+            # limiter sleeps) every time. Transient errors stay uncached.
+            ctx.cache.set_response(
+                _cache_key(base, {**params, "page": page}), "json", []
+            )
+        return []
+    except (OSError, ValueError):
         return []
     return payload if isinstance(payload, list) else []
 
